@@ -1,0 +1,12 @@
+.env
+.env.*
+*.env
+!/.env.example
+/records/
+/runtime/
+/agent_runs/
+/agent_runtime/
+/runs/
+/recordings/
+__pycache__/
+*.pyc

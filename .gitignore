@@ -1,0 +1,20 @@
+# Local configuration and credentials
+.env
+.env.*
+*.env
+!/stretch_vlm_agent/.env.example
+
+# Simulation assets and generated caches
+/BEHAVIOR-1K/datasets/
+/.torchinductor_cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Task archives, session logs, recordings and running processes
+/stretch_vlm_agent/records/
+/stretch_vlm_agent/runtime/
+/stretch_vlm_agent/agent_runs/
+/stretch_vlm_agent/agent_runtime/
+/stretch_vlm_agent/runs/
+/stretch_vlm_agent/recordings/

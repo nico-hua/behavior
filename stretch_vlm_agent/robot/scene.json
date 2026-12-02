@@ -1,0 +1,209 @@
+{
+  "env": {
+    "action_frequency": 30,
+    "physics_frequency": 120,
+    "automatic_reset": false
+  },
+  "render": {
+    "viewer_width": 640,
+    "viewer_height": 480
+  },
+  "scene": {
+    "type": "InteractiveTraversableScene",
+    "scene_model": "Rs_int",
+    "load_object_categories": [
+      "floors"
+    ],
+    "include_robots": false,
+    "trav_map_resolution": 0.05,
+    "waypoint_resolution": 0.3,
+    "trav_map_with_objects": false,
+    "default_erosion_radius": 0.34
+  },
+  "robots": [
+    {
+      "model": "stretch",
+      "name": "robot_1",
+      "position": [
+        -0.85,
+        0,
+        0.02
+      ],
+      "orientation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "obs_modalities": [
+        "proprio",
+        "rgb"
+      ],
+      "sensor_config": {
+        "VisionSensor": {
+          "sensor_kwargs": {
+            "image_width": 640,
+            "image_height": 480
+          }
+        }
+      },
+      "grasping_mode": "sticky",
+      "action_normalize": false,
+      "controller_config": {
+        "base": {
+          "name": "DifferentialDriveController",
+          "command_input_limits": null
+        },
+        "arm_0": {
+          "name": "JointController",
+          "motor_type": "position",
+          "use_delta_commands": false,
+          "command_input_limits": null,
+          "use_impedances": false
+        },
+        "camera": {
+          "name": "JointController",
+          "motor_type": "position",
+          "use_delta_commands": false,
+          "command_input_limits": null
+        },
+        "gripper_0": {
+          "name": "MultiFingerGripperController",
+          "mode": "binary",
+          "motor_type": "position",
+          "closed_qpos": [
+            0.14,
+            0.14
+          ],
+          "isaac_kp": 7.0,
+          "isaac_kd": 0.45
+        }
+      },
+      "link_physics_materials": {
+        "base_link": {
+          "static_friction": 0.025,
+          "dynamic_friction": 0.02,
+          "restitution": 0.0
+        },
+        "link_left_wheel": {
+          "static_friction": 1.4,
+          "dynamic_friction": 1.2,
+          "restitution": 0.0
+        },
+        "link_right_wheel": {
+          "static_friction": 1.4,
+          "dynamic_friction": 1.2,
+          "restitution": 0.0
+        }
+      }
+    }
+  ],
+  "objects": [
+    {
+      "type": "PrimitiveObject",
+      "name": "blue_table",
+      "primitive_type": "Cube",
+      "size": 1,
+      "scale": [
+        0.4,
+        0.42,
+        0.5
+      ],
+      "fixed_base": true,
+      "rgba": [
+        0.28,
+        0.4,
+        0.55,
+        1
+      ],
+      "position": [
+        -0.09,
+        -0.62,
+        0.25
+      ]
+    },
+    {
+      "type": "DatasetObject",
+      "category": "can_of_soda",
+      "model": "itolcg",
+      "name": "can",
+      "position": [
+        -0.09,
+        -0.62,
+        0.578
+      ]
+    },
+    {
+      "type": "PrimitiveObject",
+      "name": "red_cube",
+      "category": "cube",
+      "primitive_type": "Cube",
+      "size": 0.07,
+      "rgba": [
+        0.86,
+        0.025,
+        0.025,
+        1
+      ],
+      "position": [
+        -0.236,
+        -0.487,
+        0.538
+      ]
+    },
+    {
+      "type": "DatasetObject",
+      "name": "trash_bin",
+      "category": "trash_can",
+      "model": "wkxtxh",
+      "bounding_box": [
+        0.33,
+        0.33,
+        0.4
+      ],
+      "fixed_base": true,
+      "position": [
+        0.92,
+        -0.62,
+        0.2
+      ]
+    },
+    {
+      "type": "PrimitiveObject",
+      "name": "brown_table",
+      "primitive_type": "Cube",
+      "size": 1,
+      "scale": [
+        0.42,
+        0.42,
+        0.51
+      ],
+      "fixed_base": true,
+      "rgba": [
+        0.38,
+        0.3,
+        0.22,
+        1
+      ],
+      "position": [
+        0.42,
+        -0.62,
+        0.255
+      ]
+    },
+    {
+      "type": "DatasetObject",
+      "name": "water_bottle",
+      "category": "bottle_of_water",
+      "model": "atvnqy",
+      "position": [
+        0.55,
+        -0.62,
+        0.595
+      ]
+    }
+  ],
+  "task": {
+    "type": "DummyTask"
+  }
+}
