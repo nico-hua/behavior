@@ -1,7 +1,22 @@
 """Placement geometry for the two tabletop stations."""
+import json
 import unittest
+from pathlib import Path
 
-from robot.props import table_drop_point
+from robot.props import INITIAL_TABLES, table_drop_point
+
+
+class SceneLayoutTests(unittest.TestCase):
+    def test_each_table_starts_with_one_graspable_object(self):
+        path = Path(__file__).resolve().parents[1] / "robot" / "scene.json"
+        objects = {obj["name"]: obj for obj in json.loads(path.read_text())["objects"]}
+        self.assertNotIn("red_cube", objects)
+        self.assertEqual(INITIAL_TABLES, {"can": "blue_table", "water_bottle": "brown_table"})
+        for name, table_name in INITIAL_TABLES.items():
+            prop, table = objects[name], objects[table_name]
+            for axis in (0, 1):
+                offset = abs(prop["position"][axis] - table["position"][axis])
+                self.assertLess(offset, table["scale"][axis] / 2)
 
 
 class TableDropTests(unittest.TestCase):

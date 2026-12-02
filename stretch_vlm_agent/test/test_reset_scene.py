@@ -95,16 +95,14 @@ class Fixture:
         self.can.states = {Touching: can_contact, OnTop: CachedRelation(can_contact.get_value),
                            Inside: CachedRelation(lambda target: self.in_bin)}
         self.objects = dict(can=self.can, blue_table=self.source, trash_bin=self.trash, brown_table=self.target)
-        self.red_cube = Body((-.19, -.62, .53))
         self.water_bottle = Body((.52, -.62, .61))
-        for name, table in (("red_cube", self.source), ("water_bottle", self.target)):
-            obj = getattr(self, name)
-            obj.support = table
-            contact = CachedRelation(lambda target, obj=obj: target is obj.support)
-            obj.in_bin = False
-            obj.states = {Touching: contact, OnTop: CachedRelation(contact.get_value),
-                          Inside: CachedRelation(lambda target, obj=obj: obj.in_bin)}
-            self.objects[name] = obj
+        bottle = self.water_bottle
+        bottle.support = self.target
+        bottle.in_bin = False
+        contact = CachedRelation(lambda target: target is bottle.support)
+        bottle.states = {Touching: contact, OnTop: CachedRelation(contact.get_value),
+                         Inside: CachedRelation(lambda target: bottle.in_bin)}
+        self.objects["water_bottle"] = bottle
         self.head_target = [0., 0.]
         self.q, self.grip, self.base_cmd = [.5], 1., (0., 0.)
         self.arm, self.phase, self.nav_goal = "0", None, None
@@ -124,7 +122,7 @@ class Fixture:
         fields = ("xyz", "quat", "linear", "angular")
         return {"robot": {k: getattr(self.robot, k) for k in (*fields, "position", "velocity")},
                 **{name: {k: getattr(self.objects[name], k) for k in fields}
-                   for name in ("can", "red_cube", "water_bottle")}}
+                   for name in ("can", "water_bottle")}}
 
     def load_state(self, state, serialized=False):
         if self.robot._ag_obj_constraints["0"] is not None:
@@ -221,24 +219,20 @@ class SceneResetTests(unittest.TestCase):
         self.assertEqual(read_prop_relations(bottle, tables, f.trash),
                          {"on_tables": [], "inside_trash_bin": True})
 
-    def test_reset_recovers_new_props_and_detects_a_missing_table_contact(self):
-        for name, table in (("red_cube", "blue_table"), ("water_bottle", "brown_table")):
-            with self.subTest(name=name):
-                f = Fixture()
-                obj = f.resolve(name)
-                original = obj.xyz.copy()
-                resetter = SceneReset.capture(f, f)
-                obj.xyz[0] += 1.
-                obj.angular[2] = 3.
-                result = resetter.restore()
-                self.assertTrue(result["success"], result)
-                self.assertEqual(obj.xyz, original)
-                self.assertEqual(obj.angular, [0., 0., 0.])
-                check = f"{name}_on_{table}"
-                self.assertTrue(result["checks"][check])
-                obj.support = f.trash
-                result = resetter.restore()
-                self.assertIn(check, result["failed_checks"])
+    def test_reset_restores_bottle_and_detects_missing_table_contact(self):
+        f = self.fixture
+        bottle = f.water_bottle
+        original = bottle.xyz.copy()
+        resetter = SceneReset.capture(f, f)
+        bottle.xyz[0] += 1.
+        bottle.angular[2] = 3.
+        result = resetter.restore()
+        self.assertTrue(result["success"], result)
+        self.assertEqual(bottle.xyz, original)
+        self.assertEqual(bottle.angular, [0., 0., 0.])
+        self.assertTrue(result["checks"]["water_bottle_on_brown_table"])
+        bottle.support = f.trash
+        self.assertIn("water_bottle_on_brown_table", resetter.restore()["failed_checks"])
 
     def test_detects_unrestored_fixed_fixture_transforms(self):
         for name in ("blue_table", "trash_bin", "brown_table"):

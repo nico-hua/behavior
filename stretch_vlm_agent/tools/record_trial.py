@@ -19,7 +19,7 @@ from agent.main import AgentConfig
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
-TERMINAL = {"succeeded", "failed", "incomplete"}
+TERMINAL = {"succeeded", "failed", "incomplete", "cancelled"}
 SIZE = (1280, 720)
 PANELS = {
     "overview": (8, 53, 846, 681),

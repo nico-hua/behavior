@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from agent.tasks import MAX_TASK_BODY, Problem, Tasks
-from api.agent_socket import TASK_PATH
+from api.agent_socket import TASK_CANCEL_PATH, TASK_PATH
 
 
 def _unique(pairs):
@@ -66,6 +66,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.check_host()
+            if match := TASK_CANCEL_PATH.fullmatch(self.path):
+                if ("Transfer-Encoding" in self.headers or
+                        self.headers.get_all("Content-Length", []) not in ([], ["0"])):
+                    raise Problem(400, "Cancel requires an empty body")
+                task = self.server.tasks.cancel(match.group(1))
+                code = 202 if task["status"] == "cancelling" else 200
+                self.reply(code, task, "/tasks/" + task["id"])
+                return
             if self.path != "/tasks":
                 raise Problem(404, "Unknown endpoint")
             if self.headers.get_content_type() != "application/json":

@@ -129,6 +129,28 @@ class RobotClientTests(unittest.TestCase):
                 else:
                     self.assertEqual([pair[k]["sample_id"] for k in ("head", "wrist")], [10, 11])
 
+    def test_base_adjustments_return_measured_feedback_to_agent(self):
+        pose = [0.19, -0.3, 0.42]
+        cases = [
+            ("move_base", {"distance_m": -.10}, {"actual_distance_m": -.099}),
+            ("rotate_base", {"angle_deg": 10}, {"actual_angle_deg": 9.9}),
+        ]
+        for name, args, measured in cases:
+            feedback = {**measured, "base_xy_yaw": pose}
+            def reply(path, n):
+                if path == "/actions":
+                    return 202, {}, {"id": ID}
+                self.assertEqual(path, "/actions/" + ID)
+                return ok({"id": ID, "status": "succeeded", "ended_at": NOW, "result": {
+                    "api_result": {**feedback, "irrelevant_debug_key": 1},
+                }})
+            with self.subTest(skill=name), service(reply) as (client, _, posted):
+                result = client.run_tool(name, args)
+                self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(result["feedback"], feedback)
+                self.assertEqual(result["ended_at"], NOW)
+                self.assertEqual(posted, [{"skill": name, **args}])
+
     def test_poll_failure_recovered_without_replaying_action(self):
         def reply(path, n):
             if path == "/actions":
@@ -159,6 +181,40 @@ class RobotClientTests(unittest.TestCase):
                 self.assertEqual(calls["/actions"], 1)
                 if acknowledged:
                     self.assertEqual(result["action_id"], ID)
+
+    def test_cancellation_before_dispatch_makes_no_request(self):
+        event = threading.Event()
+        event.set()
+        with service(lambda *_: None) as (client, calls, _):
+            client.set_cancel_event(event)
+            self.assertEqual(client.run_tool("move_base", {"distance_m": .1})["status"], "cancelled")
+            self.assertFalse(calls)
+
+    def test_cancellation_in_flight_targets_only_acknowledged_action(self):
+        path = "/actions/" + ID
+        for completed_first in (False, True):
+            event = threading.Event()
+            def reply(url, n):
+                if url == "/actions":
+                    event.set()  # Cancellation races with the action acknowledgement.
+                    return 202, {}, {"id": ID}
+                if url == path + "/cancel":
+                    if completed_first:
+                        return 409, {}, {"error": "Already complete"}
+                    if n == 1:
+                        return None  # Lost response, retry the same ID.
+                    return 202, {}, {"id": ID, "status": "cancelling"}
+                self.assertEqual(url, path)
+                status = "succeeded" if completed_first else ("cancelling" if n == 1 else "cancelled")
+                return ok({"id": ID, "status": status, "ended_at": NOW})
+            with self.subTest(completed_first=completed_first), service(reply) as (client, calls, _):
+                client.action_timeout = 2
+                client.set_cancel_event(event)
+                result = client.run_tool("rotate_base", {"angle_deg": 10})
+                self.assertEqual(result["status"], "succeeded" if completed_first else "cancelled")
+                self.assertEqual(result["action_id"], ID)
+                self.assertEqual(calls["/actions"], 1)
+                self.assertEqual(calls[path + "/cancel"], 1 if completed_first else 2)
 
     def test_pose_is_read_only_and_unsupported_operation_never_sent(self):
         with service(lambda path, _: ok({"id": "robot_1", "frame": "world", "yaw_rad": 1})) as (client,calls,_):

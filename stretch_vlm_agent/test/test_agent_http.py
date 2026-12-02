@@ -61,6 +61,7 @@ class AgentHTTPTests(unittest.TestCase):
                 break
             time.sleep(.01)
         self.assertEqual(result["answer"], "观察蓝桌")
+        self.assertEqual(self.request("POST", "/tasks/" + task["id"] + "/cancel")[0], 409)
         self.assertEqual(result["steps"][0]["head"], {"sample_id": 7})
         self.assertNotIn(self.cfg.api_key, str(result))
         self.assertNotIn("sensor-pixels", str(result))

@@ -14,8 +14,8 @@ from agent.archive import MessageArchive, _sync_directory
 
 
 MAX_TASK_BODY = 32 * 1024
-_ACTIVE = "status IN ('queued','running')"
-_TERMINAL = {"succeeded", "incomplete", "failed"}
+_ACTIVE = "status IN ('queued','running','cancelling')"
+_TERMINAL = {"succeeded", "incomplete", "failed", "cancelled"}
 
 
 def _now():
@@ -54,7 +54,7 @@ def _clean_event(event, secret):
         record["errors"] = {k: _text(errors[k], secret, 512) for k in ("head", "wrist", "session") if k in errors}
     if isinstance(event.get("arguments"), dict):
         args = {}
-        for k in ("pan_deg", "tilt_deg", "target", "object", "object_id", "camera"):
+        for k in ("pan_deg", "tilt_deg", "distance_m", "angle_deg", "target", "object", "object_id", "camera"):
             v = event["arguments"].get(k)
             if isinstance(v, str):
                 args[k] = _text(v, secret, 256)
@@ -107,6 +107,7 @@ class Tasks:
         self.config, self.runner, self.factory = config, runner, factory
         self.lock = threading.Lock()
         self.worker = None
+        self.cancel_event = None
         self.closing = False
         config.runs_dir.mkdir(parents=True, exist_ok=True)
         self.file_lock = _lock_directory(config.runs_dir)
@@ -144,10 +145,27 @@ class Tasks:
 
     def get(self, uid):
         with self.lock:
-            row = self.db.execute("SELECT * FROM tasks WHERE id=?", (uid,)).fetchone()
-            if row is None:
-                raise Problem(404, "Unknown task ID")
-            return self._snapshot(row)
+            return self._snapshot(self._row(uid))
+
+    def _row(self, uid):
+        row = self.db.execute("SELECT * FROM tasks WHERE id=?", (uid,)).fetchone()
+        if row is None:
+            raise Problem(404, "Unknown task ID")
+        return row
+
+    def cancel(self, uid):
+        with self.lock:
+            row = self._row(uid)
+            if row["status"] in ("cancelled", "cancelling"):
+                return self._snapshot(row)
+            if row["status"] not in ("queued", "running"):
+                raise Problem(409, f"Task already ended with status {row['status']}")
+            with self.db:
+                self.db.execute("UPDATE tasks SET status='cancelling' WHERE id=?", (uid,))
+                event = {"event": "cancel_requested", "at": _now()}
+                self.db.execute("INSERT INTO events(task_id,data) VALUES(?,?)", (uid, json.dumps(event)))
+            self.cancel_event.set()
+            return self._snapshot(self._row(uid))
 
     def _snapshot(self, row):
         uid = row["id"]
@@ -231,7 +249,8 @@ class Tasks:
                         archive.images.rmdir()
                         archive.directory.rmdir()
                 raise Problem(503, "Cannot create task archive. Check the run directory and available disk space.") from exc
-            worker = threading.Thread(target=self._run, args=(uid, instruction, archive),
+            self.cancel_event = threading.Event()
+            worker = threading.Thread(target=self._run, args=(uid, instruction, archive, self.cancel_event),
                                       name="stretch-agent-task", daemon=True)
             try:
                 worker.start()
@@ -242,15 +261,19 @@ class Tasks:
             return {"id": uid, "status": "queued", "created_at": created,
                     "message_log": f"{uid}/messages.jsonl"}
 
-    def _run(self, uid, instruction, archive):
+    def _run(self, uid, instruction, archive, cancel_event):
         def emit(event):
             record = _clean_event(event, self.config.api_key)
             with self.lock, self.db:
                 self.db.execute("INSERT INTO events(task_id,data) VALUES(?,?)",
                                 (uid, json.dumps(record, ensure_ascii=False, allow_nan=False)))
 
-        with self.lock, self.db:
-            self.db.execute("UPDATE tasks SET status='running',started_at=? WHERE id=?", (_now(), uid))
+        with self.lock:
+            if cancel_event.is_set():
+                self._finish(uid, "cancelled", "任务已取消。", None)
+                return
+            with self.db:
+                self.db.execute("UPDATE tasks SET status='running',started_at=? WHERE id=?", (_now(), uid))
         try:
             runner = self.runner
             factory = self.factory
@@ -259,6 +282,8 @@ class Tasks:
             if factory is None:
                 from agent.robot_client import RobotClient as factory
             robot = factory(self.config.robot_url)
+            if hasattr(robot, "set_cancel_event"):
+                robot.set_cancel_event(cancel_event)
             if hasattr(robot, "set_action_recorder"):
                 from agent.robot_trace import ActionRecorder
                 robot.set_action_recorder(ActionRecorder(self.config.runs_dir / uid))
@@ -280,6 +305,10 @@ class Tasks:
             status, answer = "failed", ""
             error = _text(f"{type(exc).__name__}: {exc}", self.config.api_key)
         with self.lock:
+            # Linearize cancellation with normal completion under the same lock.
+            # An uncertain physical outcome or missing archive must stay visible.
+            if cancel_event.is_set() and error not in {"unknown_action_result", "message_archive_write_failed"}:
+                status, answer, error = "cancelled", "任务已取消。", None
             self._finish(uid, status, answer, error)
 
     def close(self):

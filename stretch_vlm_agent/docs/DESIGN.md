@@ -17,7 +17,7 @@ flowchart LR
 
 `service.sh` 启动仿真进程，同时在后台线程运行 Uvicorn 和 FastAPI。HTTP 线程读取已发布的快照，或登记待执行的操作。只有仿真主线程推进物理世界、读取 Kit 场景并控制机器人。WebRTC 默认使用 TCP 49100 传输信令、UDP 47998 传输媒体。机载相机的 HTTP 接口可以独立返回单帧 JPEG。
 
-`agent_service.sh` 启动独立的 Agent 进程。FastAPI 将任务提交、任务查询和 Agent 健康检查转交给本机的 `runtime/agent.sock`。Agent 通过相同的公共 HTTP 入口读取相机并调用技能。更换模型配置可以单独重启 Agent，保留当前仿真会话。
+`agent_service.sh` 启动独立的 Agent 进程。FastAPI 将任务提交、查询、取消和 Agent 健康检查转交给本机的 `runtime/agent.sock`。Agent 通过相同的公共 HTTP 入口读取相机并调用技能。更换模型配置可以单独重启 Agent，保留当前仿真会话。
 
 ## 模块与修改入口
 
@@ -34,7 +34,7 @@ flowchart LR
 
 1. **受理。** 客户端提交 `POST /tasks`。Agent 登记任务、建立独立目录并启动工作线程。返回的 HTTP 202 含任务 ID；客户端可以立即用 `GET /tasks/{task_id}` 查看进度。Agent 同时只执行一个任务，占用期间再次提交会得到 HTTP 409。
 2. **首次观察。** Agent 将系统提示写为 `system` 消息，将用户指令写为 `user` 消息，再追加一条含传感器反馈的多模态 `user` 消息。头部图面向工作区，腕部图面向夹爪附近。每张图前分别标有 `HEAD` 或 `WRIST`、采样编号和采集时间。
-3. **一次决策。** Agent 把消息和工具定义发给模型。模型可选 `look`、`navigate`、`pick`、`place_on`、`place_in`、`release` 六个动作，也可用 `observe` 获取新观测、用 `get_robot_pose` 查询底盘位姿。每轮最多执行一个工具；如果模型在一轮返回多个调用，Agent 将错误反馈给模型，让它重新选择。
+3. **一次决策。** Agent 把消息和工具定义发给模型。模型可选 `look`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release` 八个动作，也可用 `observe` 获取新观测、用 `get_robot_pose` 查询底盘位姿。每轮最多执行一个工具；如果模型在一轮返回多个调用，Agent 将错误反馈给模型，让它重新选择。
 4. **执行与再观察。** 动作经 `POST /actions` 获得动作 ID，Agent 用该 ID 查询动作终态，将工具结果作为 `tool` 消息返回，并用 `tool_call_id` 对应模型发起的调用。随后采集新图，继续下一轮。只要求观察的任务可以看到首帧后直接作答。
 5. **结束。** 模型自行决定何时停止调用工具，直接用自然语言答复用户。模型这轮未发起工具调用且返回非空文本时，Agent 将答复写入 `answer`，并以 `succeeded` 结束本次运行。任务归档中的消息、图片、动作 ID 和物理检查记录可供独立核验实际结果。
 
@@ -51,8 +51,11 @@ flowchart LR
 | `succeeded` | Agent 循环正常结束，模型已返回最终答复。例如模型回答“当前无法辨认目标”也属于正常结束。 |
 | `incomplete` | 例如任务达到轮数或时间上限、动作提交后的结果无法确认、执行中仿真会话更换，或模型结束调用工具时回复为空。 |
 | `failed` | 例如仿真尚未就绪、模型请求失败，或关键消息无法归档。 |
+| `cancelled` | 操作者按任务 ID 取消，Agent 已结束本轮执行。 |
 
-网络异常时，客户端可以按已知动作 ID 重试只读查询。若提交是否成功或动作最终状态仍无法确认，Agent 停止发出后续动作。Agent 重启后，SQLite 中仍为 `queued` 或 `running` 的任务会标为 `incomplete`；已交给仿真的动作可能继续执行。机器人动作查询在当前仿真进程中保留最近 128 条记录，跨会话复盘使用持久化归档。
+操作者可通过 `POST /tasks/{task_id}/cancel` 停止任务。取消期间 Agent 继续占用任务执行位置，结束对模型回复的等待，停止下发新技能，并按动作 ID 通知机器人停止本任务正在执行的技能。先前采集的消息、图片和动作记录保留在原任务目录中。
+
+网络异常时，客户端可以按已知动作 ID 重试只读查询。若提交是否成功或动作最终状态仍无法确认，Agent 停止发出后续动作。Agent 重启后，SQLite 中仍为 `queued`、`running` 或 `cancelling` 的任务会标为 `incomplete`，已交给仿真的动作可能继续执行。机器人动作查询在当前仿真进程中保留最近 128 条记录，跨会话复盘使用持久化归档。
 
 ## 数据归档与现场复核
 

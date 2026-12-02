@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 
+from robot.base_motion import BASE_MOTIONS, base_motion_properties
 from api.agent_socket import MAX_TASK_BODY, TASK_PATH, request_agent
 from api.robot import _ACTION_PATH, _MAX_BODY, _Problem, _request, _unique_fields
 
@@ -69,6 +70,15 @@ def _get_only(request):
     if ("transfer-encoding" in request.headers or
             request.headers.getlist("content-length") not in ([], ["0"])):
         raise _Problem(400, "GET does not accept a request body")
+
+
+async def _empty_command(request, operation):
+    origins = request.headers.getlist("origin")
+    if (origins and origins != ["http://" + request.headers["host"]]) or request.headers.get("sec-fetch-site") == "cross-site":
+        raise _Problem(403, f"Cross-origin {operation} is not allowed")
+    raw = await _read_body(request, _MAX_BODY, empty_ok=True)
+    if raw and _parse(raw) != {}:
+        raise _Problem(400, f"{operation.capitalize()} accepts an empty body or an empty JSON object")
 
 
 def create_app(api):
@@ -134,9 +144,23 @@ def create_app(api):
             raise _Problem(404, "Unknown endpoint")
         return api._get_action(action_id)
 
+    @app.post("/actions/{action_id}/cancel", tags=["Robot"], status_code=202,
+              responses={200: {"description": "Action is cancelled"},
+                         404: {"description": "Unknown action"}, 409: {"description": "Action cannot be cancelled"}})
+    async def cancel_action(action_id: str, request: Request):
+        path = "/actions/" + action_id
+        if not _ACTION_PATH.fullmatch(path):
+            raise _Problem(404, "Unknown endpoint")
+        await _empty_command(request, "cancel")
+        row = api._cancel_action(action_id)
+        return JSONResponse(row, status_code=202 if row["status"] == "cancelling" else 200,
+                            headers={"Location": path})
+
     @app.post("/actions", tags=["Robot"], status_code=202,
               openapi_extra=_json_input({"type": "object", "required": ["skill"],
-                  "properties": {"skill": {"type": "string", "enum": ["look","navigate","pick","place_on","place_in","release"]}},
+                  "properties": {"skill": {"type": "string", "enum": [
+                      "look", "navigate", *BASE_MOTIONS, "pick", "place_on", "place_in", "release"]},
+                      **base_motion_properties("move_base"), **base_motion_properties("rotate_base")},
                   "example": {"skill": "look", "pan_deg": 0, "tilt_deg": -30}}))
     async def submit_action(request: Request):
         obj = _parse(await _read_body(request, _MAX_BODY))
@@ -150,12 +174,7 @@ def create_app(api):
     @app.post("/reset", tags=["Robot"], status_code=202,
               openapi_extra=_json_input({"type": "object", "maxProperties": 0}, required=False))
     async def reset_scene(request: Request):
-        origins = request.headers.getlist("origin")
-        if (origins and origins != ["http://" + request.headers["host"]]) or request.headers.get("sec-fetch-site") == "cross-site":
-            raise _Problem(403, "Cross-origin reset is not allowed")
-        raw = await _read_body(request, _MAX_BODY, empty_ok=True)
-        if raw and _parse(raw) != {}:
-            raise _Problem(400, "Reset accepts an empty body or an empty JSON object")
+        await _empty_command(request, "reset")
         row = api._submit({}, operation="reset")
         return JSONResponse(row, status_code=202, headers={"Location": "/actions/" + row["id"]})
 
@@ -178,5 +197,15 @@ def create_app(api):
             raise _Problem(404, "Unknown endpoint")
         _get_only(request)
         return await _relay(api, "GET", path)
+
+    @app.post("/tasks/{task_id}/cancel", tags=["Agent"], status_code=202,
+              responses={200: {"description": "Task is cancelled"},
+                         404: {"description": "Unknown task"}, 409: {"description": "Task already finished"}})
+    async def cancel_task(task_id: str, request: Request):
+        path = "/tasks/" + task_id
+        if not TASK_PATH.fullmatch(path):
+            raise _Problem(404, "Unknown endpoint")
+        await _empty_command(request, "cancel")
+        return await _relay(api, "POST", path + "/cancel")
 
     return app

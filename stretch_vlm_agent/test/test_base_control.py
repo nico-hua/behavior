@@ -1,0 +1,144 @@
+"""Exercise relative base skills through the adapter's normal action dispatcher."""
+import importlib.util
+import math
+from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import torch
+
+
+class BaseControlTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        og = ModuleType("omnigibson")
+        og.Environment = object
+        modules = {"omnigibson": og,
+                   "omnigibson.controllers.controller_base": SimpleNamespace(IsGraspingState=object)}
+        spec = importlib.util.spec_from_file_location(
+            "_adapter_for_base_test", Path(__file__).resolve().parents[1] / "robot" / "adapter.py")
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, modules):
+            spec.loader.exec_module(module)
+        cls.adapter_type = module.StretchAdapter
+
+    def setUp(self):
+        self.position = np.array([1., 2., 0.])
+        self.yaw = math.radians(179.)
+        self.commands = []
+        self.adapter = self.adapter_type.__new__(self.adapter_type)
+        self.adapter.base_pose = lambda: (self.position.copy(), self.yaw)
+        self.adapter.command = self.command
+        self.adapter.phase_at = lambda _: None
+        self.adapter.base_cmd = (0., 0.)
+
+    def command(self, speed=0., angular=0.):
+        self.adapter.base_cmd = (speed, angular)
+        return speed, angular
+
+    def test_cancellation_holds_measured_head_and_arm_without_releasing_gripper(self):
+        joints = torch.tensor([.25, .1, -.3, .42])
+        self.adapter.robot = SimpleNamespace(get_joint_positions=lambda: joints)
+        self.adapter.arm_idx, self.adapter.head_idx = [0, 1], [2, 3]
+        self.adapter.q = self.adapter.head_target = torch.zeros(2)
+        self.adapter.nav_goal, self.adapter.grip = [1., 2.], -1.
+        self.adapter.step = lambda command: self.commands.append(command)
+        self.adapter.hold_position()
+        joints.zero_()
+        torch.testing.assert_close(self.adapter.q, torch.tensor([.25, .1]))
+        torch.testing.assert_close(self.adapter.head_target, torch.tensor([-.3, .42]))
+        self.assertEqual(self.commands, [(0., 0.)])
+        self.assertEqual(self.adapter.grip, -1.)
+        self.assertIsNone(self.adapter.nav_goal)
+
+    def integrate(self, speed, angular):
+        self.position[:2] += speed / 30 * np.array([math.cos(self.yaw), math.sin(self.yaw)])
+        yaw = self.yaw + angular / 30
+        self.yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+
+    def perform(self, skill, target, step=None):
+        motion = self.adapter.actions(skill, target=target)
+        for _ in range(600):
+            try:
+                speed, angular = next(motion)
+            except StopIteration as finish:
+                return finish.value
+            self.commands.append((speed, angular))
+            (step or self.integrate)(speed, angular)
+        self.fail("relative motion exceeded the executor step budget")
+
+    def test_signed_distance_uses_initial_forward_axis(self):
+        for distance in (.20, -.20, .10, -.10):
+            with self.subTest(distance=distance):
+                start = self.position.copy()
+                yaw = self.yaw
+                res = self.perform("move_base", {"distance_m": distance})
+                displacement = self.position[:2] - start[:2]
+                along = displacement @ [math.cos(yaw), math.sin(yaw)]
+                self.assertAlmostEqual(along, distance, delta=.003)
+                self.assertAlmostEqual(along, res["actual_distance_m"])
+                np.testing.assert_allclose(res["base_xy_yaw"], [*self.position[:2], self.yaw])
+                self.assertEqual(self.commands[-1], (0., 0.))
+
+    def test_signed_turns_cross_wrap_and_leave_position_in_place(self):
+        for angle in (5., -5., 10., -10., 30., -30.):
+            with self.subTest(angle=angle):
+                start = self.position.copy()
+                yaw = self.yaw
+                res = self.perform("rotate_base", {"angle_deg": angle})
+                delta = math.degrees(math.atan2(math.sin(self.yaw - yaw), math.cos(self.yaw - yaw)))
+                self.assertAlmostEqual(delta, angle, delta=.55)
+                self.assertAlmostEqual(delta, res["actual_angle_deg"])
+                np.testing.assert_allclose(self.position, start)
+                np.testing.assert_allclose(res["base_xy_yaw"], [*self.position[:2], self.yaw])
+                self.assertEqual(self.commands[-1], (0., 0.))
+
+    def test_minimum_turn_can_break_static_friction_after_changing_direction(self):
+        last_direction = 0
+
+        def sticky_wheels(speed, angular):
+            nonlocal last_direction
+            direction = int(np.sign(angular))
+            if direction != last_direction and abs(angular) < .72:
+                last_direction = 0
+                return
+            last_direction = direction
+            self.integrate(speed, angular)
+
+        for degrees in (5, -5):
+            result = self.perform("rotate_base", {"angle_deg": degrees}, step=sticky_wheels)
+            self.assertAlmostEqual(result["actual_angle_deg"], degrees, delta=.5)
+            self.assertEqual(self.commands[-1], (0., 0.))
+
+    def test_stuck_motion_stops_and_reports_failure(self):
+        for skill, args in (("move_base", {"distance_m": .1}), ("rotate_base", {"angle_deg": 10.})):
+            with self.subTest(skill=skill), self.assertRaises(TimeoutError):
+                self.perform(skill, args, step=lambda *_: None)
+            self.assertEqual(self.commands[-1], (0., 0.))
+
+    def test_drift_during_braking_is_corrected_before_success(self):
+        slid = False
+        def step(speed, angular):
+            nonlocal slid
+            if speed == 0. and not slid:
+                # Slide 1 cm beyond the stop point under the first brake command.
+                self.integrate(.30, 0.)
+                slid = True
+            else:
+                self.integrate(speed, angular)
+        result = self.perform("move_base", {"distance_m": .1}, step=step)
+        self.assertTrue(slid)
+        self.assertTrue(any(speed < 0. for speed, _ in self.commands))
+        self.assertAlmostEqual(result["actual_distance_m"], .1, delta=.003)
+
+    def test_rejects_lateral_drift(self):
+        def skid(speed, angular):
+            self.integrate(speed, angular)
+            if speed:
+                self.position[1] += .025
+        with self.assertRaises(RuntimeError):
+            self.perform("move_base", {"distance_m": .1}, step=skid)
+        self.assertEqual(self.commands[-1], (0., 0.))

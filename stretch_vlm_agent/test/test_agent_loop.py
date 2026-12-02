@@ -1,6 +1,5 @@
 import base64
 import copy
-import io
 import json
 import threading
 import unittest
@@ -58,7 +57,7 @@ class LoopTests(unittest.TestCase):
     def run_model(self, replies, archive=None):
         self.messages = []
         replies = iter(replies)
-        def send(config, messages, timeout):
+        def send(config, messages, timeout, cancel_requested):
             self.messages.append(json.loads(json.dumps(messages)))
             return next(replies)
         with patch.object(agent_loop, "_chat", side_effect=send):
@@ -97,6 +96,49 @@ class LoopTests(unittest.TestCase):
                 result = self.run_model([final(answer)])
                 self.assertEqual(result, {"status": "succeeded", "answer": answer})
                 self.assertEqual(len(self.messages), 1)
+        self.assertEqual(self.robot.calls, [])
+
+    def test_cancel_while_waiting_for_model_preserves_reply_without_acting(self):
+        cancelled = threading.Event()
+        self.robot.cancel_requested = cancelled.is_set
+        archive = MemoryArchive()
+        reply = tools(call("release", {}))
+        def send(*_):
+            cancelled.set()
+            return reply
+        with patch.object(agent_loop, "_chat", side_effect=send):
+            result = agent_loop.run_task(self.config, self.robot, "放开", self.events.append, archive)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(archive.records[-1][1], reply)
+        self.assertEqual(self.robot.calls, [])
+        self.assertEqual(len(self.robot.after), 1)
+
+    def test_cancel_during_action_keeps_terminal_tool_message_and_skips_next_observation(self):
+        cancelled = threading.Event()
+        self.robot.cancel_requested = cancelled.is_set
+        def stop(name, args):
+            cancelled.set()
+            return {"status": "cancelled", "action_id": "abc"}
+        self.robot.run_tool = stop
+        archive = MemoryArchive()
+        result = self.run_model([tools(call("look", {"pan_deg": 30}))], archive)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(archive.records[-1][1]["role"], "tool")
+        self.assertEqual(json.loads(archive.records[-1][1]["content"])["action_id"], "abc")
+        self.assertEqual(len(self.robot.after), 1)
+
+    def test_cancel_in_model_transport_ends_without_fabricating_an_assistant_reply(self):
+        cancelled = threading.Event()
+        self.robot.cancel_requested = cancelled.is_set
+        def wait_for_model(url, payload, key, timeout, cancel_requested):
+            cancelled.set()
+            self.assertTrue(cancel_requested())
+            raise agent_loop.ModelError("request interrupted")
+        archive = MemoryArchive()
+        with patch.object(agent_loop, "post_chat", side_effect=wait_for_model):
+            result = agent_loop.run_task(self.config, self.robot, "观察", self.events.append, archive)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual([m["role"] for _, m, _ in archive.records], ["system", "user", "user"])
         self.assertEqual(self.robot.calls, [])
 
     def test_empty_reply_stops_once_without_confirmation(self):
@@ -200,8 +242,7 @@ class LoopTests(unittest.TestCase):
         archive = MemoryArchive()
         partial = {"role": "assistant", "content": "partial final answer"}
         response = {"choices": [{"finish_reason": "length", "message": partial}]}
-        with patch.object(agent_loop, "build_opener") as opener:
-            opener.return_value.open.return_value.__enter__.return_value = io.BytesIO(json.dumps(response).encode())
+        with patch.object(agent_loop, "post_chat", return_value=response):
             result = agent_loop.run_task(self.config, self.robot, "观察", self.events.append, archive)
         self.assertEqual(result["status"], "failed")
         self.assertIn("finish_reason=length", result["error"])
@@ -211,8 +252,7 @@ class LoopTests(unittest.TestCase):
         msg = {"role": "assistant", "content": "我会调用工具。", "tool_calls": []}
         response = {"choices": [{"finish_reason": "tool_calls", "message": msg}]}
         archive = MemoryArchive()
-        with patch.object(agent_loop, "build_opener") as opener:
-            opener.return_value.open.return_value.__enter__.return_value = io.BytesIO(json.dumps(response).encode())
+        with patch.object(agent_loop, "post_chat", return_value=response):
             result = agent_loop.run_task(self.config, self.robot, "观察", self.events.append, archive)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(archive.records[-1][1], msg)
@@ -270,7 +310,11 @@ class LoopTests(unittest.TestCase):
             path, auth, data = received[0]
             self.assertEqual(path,"/v1/chat/completions")
             self.assertEqual(auth,"Bearer secret")
-            self.assertEqual(len(data["tools"]),8)
+            self.assertCountEqual(
+                [entry["function"]["name"] for entry in data["tools"]],
+                ["observe", "get_robot_pose", "look", "navigate", "move_base", "rotate_base",
+                 "pick", "place_on", "place_in", "release"],
+            )
             self.assertEqual(sum(x["type"]=="image_url" for x in data["messages"][-1]["content"]),2)
             self.config.api_key = "do-not-print-super-secret"
             result = agent_loop.run_task(self.config,self.robot,"检查模型授权",self.events.append)

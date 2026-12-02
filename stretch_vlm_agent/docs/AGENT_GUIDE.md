@@ -17,6 +17,8 @@ VLM_MODEL=qwen4-max
 VLM_API_KEY=填入实际密钥
 ```
 
+Agent 的 Python 环境需要安装 `httpx`，用于可取消的模型 HTTP 请求。启动脚本默认使用 `python3`，可通过 `AGENT_PYTHON` 指定其他已安装依赖的解释器。
+
 `.env` 仅供当前用户读取，同名进程环境变量优先于文件。首次启动执行 `./service.sh start` 和 `./agent_service.sh start`，等待机器人健康检查返回 `ready: true`。更换模型后执行以下命令。
 
 ```bash
@@ -44,7 +46,7 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/tasks' \
 
 **2. 查询任务结果**
 
-复制下面两行一起执行，按提示粘贴刚才的 `id` 并回车。返回的 `status` 为 `queued` 或 `running` 时，稍后再执行一次查询。结束后查看 `answer`，失败原因和逐步调用记录分别在 `error` 和 `steps` 中。
+复制下面两行一起执行，按提示粘贴刚才的 `id` 并回车。返回的 `status` 为 `queued`、`running` 或 `cancelling` 时，稍后再执行一次查询。结束后查看 `answer`，失败原因和逐步调用记录分别在 `error` 和 `steps` 中。
 
 ```bash
 read -r -p '请粘贴任务 ID 并回车：' task_id &&
@@ -59,7 +61,7 @@ read -r -p '请粘贴任务 ID 并回车：' task_id &&
 ```bash
 while result=$(curl --noproxy '*' -fsS "http://127.0.0.1:18765/tasks/$task_id"); do
   case "$(jq -r '.status' <<< "$result")" in
-    queued|running) sleep 1 ;;
+    queued|running|cancelling) sleep 1 ;;
     *) jq '{id,status,answer,error}' <<< "$result"; break ;;
   esac
 done
@@ -67,17 +69,26 @@ done
 
 </details>
 
-其他任务可以试“找出蓝桌上易拉罐旁边的物品”“看看棕桌上的水瓶在哪里”或“把红色方块放进垃圾桶”。也可以要求模型寻找画面中可能没有的物品，例如红色杯子。模型可以直接回答“在已观察的范围内没有找到”，此时任务状态同样为 `succeeded`，表示此次运行已获得答复。
+**3. 取消正在执行的任务**
+
+一起复制下面两行，粘贴要取消的任务 ID。收到 `cancelling` 后，用上面的查询命令查看最终状态。已经执行的动作及任务消息、图片仍可复查。
+
+```bash
+read -r -p '请粘贴任务 ID 并回车：' task_id &&
+  curl --noproxy '*' -sS -X POST "http://127.0.0.1:18765/tasks/$task_id/cancel" -w '\n'
+```
+
+其他任务可以试“看看蓝桌上有什么”“看看棕桌上的水瓶在哪里”或“把水瓶放进垃圾桶”。也可以要求模型寻找画面中可能没有的物品，例如红色杯子。模型可以直接回答“在已观察的范围内没有找到”，此时任务状态同样为 `succeeded`，表示此次运行已获得答复。
 
 ## 运行过程
 
-每个任务从用户原文和当前双摄开始，每轮由模型决定一个工具。可用动作是 `look`、`navigate`、`pick`、`place_on`、`place_in`、`release`。可读工具是 `get_robot_pose` 和 `observe`。`look` 的角度为绝对度数，水平正左负右、俯仰正上负下。模型通过机载画面观察环境，通过工具读取自身位姿和技能反馈。操作者可通过机器人接口查询场景真值或重置。
+每个任务从用户原文和当前双摄开始，每轮由模型决定一个工具。可用动作是 `look`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release`。可读工具是 `get_robot_pose` 和 `observe`。`look` 的角度为绝对度数，水平正左负右、俯仰正上负下。`navigate` 用于先接近目标。停车后，若双摄画面显示需要微调，Agent 可以调用 `move_base` 前进或后退 10–20 厘米，或用 `rotate_base` 原地左转或右转 5–30 度。两者以当前车身为参照，每次调整后都能取得新的机载观测。模型通过机载画面观察环境，通过工具读取自身位姿和技能反馈。操作者可通过机器人接口查询场景真值或重置。
 
-系统提示保存在 `agent/prompts/system.md`，其中列出六个可按对象导航的目标。`can`（易拉罐）、`red_cube`（红色方块）和 `water_bottle`（水瓶）可作为 `pick` 的目标，也可作为 `place_on` 和 `place_in` 的持有物。`blue_table` 和 `brown_table` 可作为 `place_on` 的目标台面，`trash_bin` 可作为 `place_in` 的目标容器。导航也可以直接指定世界坐标。工具按参数用途校验这些 ID。门、地板等其他物体只要在画面中可见，模型也可以描述。
+系统提示保存在 `agent/prompts/system.md`，其中列出五个可按对象导航的目标。`can`（易拉罐）和 `water_bottle`（水瓶）可作为 `pick` 的目标，也可作为 `place_on` 和 `place_in` 的持有物。`blue_table` 和 `brown_table` 可作为 `place_on` 的目标台面，`trash_bin` 可作为 `place_in` 的目标容器。导航也可以直接指定世界坐标。工具按参数用途校验这些 ID。门、地板等其他物体只要在画面中可见，模型也可以描述。
 
 动作提交后按原动作 ID 查询终态。每一轮的图像按“HEAD 头部标签 → 头部 JPEG → WRIST 腕部标签 → 腕部 JPEG”发送，携带各自的采样编号和时间。动作后只采用终态之后采集的新图；缺帧会标明对应相机。图像由本机读取并编码为图像内容传给模型。模型自行决定何时结束，并直接返回自然语言答复。消息、采样编号、动作 ID 和执行结果仍随任务归档，方便后续监控和独立验收。
 
-HTTP 202 表示任务已受理；409 表示另有任务正在运行；503 可表示模型配置尚缺。终态为 `succeeded`、`incomplete` 或 `failed`。动作结果不明确时 Agent 停止继续驱动机器人。任务状态、工具事件、动作 ID 和采样信息保存在 `records/tasks/tasks.sqlite3`。重启 Agent 会将未完成的任务标为中断，已下发的机器人动作可能继续完成。
+提交任务时，HTTP 202 表示已受理，409 表示 Agent 正忙，503 可表示模型配置尚缺。终态为 `succeeded`、`incomplete`、`failed` 或 `cancelled`。动作结果不明确时 Agent 停止继续驱动机器人。任务状态、工具事件、动作 ID 和采样信息保存在 `records/tasks/tasks.sqlite3`。重启 Agent 会将未完成的任务标为中断，已下发的机器人动作可能继续完成。
 
 ## 查看每次任务的消息与图片
 
@@ -128,7 +139,7 @@ tail -f runtime/agent/console.log
 cd /home/yousatech/behavior/stretch_vlm_agent
 /home/yousatech/miniconda3/envs/behavior/bin/python -B -m tools.record_trial \
   --overview-file "$PWD/runtime/overview.jpg" \
-  --task '找到蓝桌上的红色方块并把它放进垃圾桶。' --fps 6
+  --task '找到棕桌上的水瓶并把它放进垃圾桶。' --fps 6
 ```
 
 用录制器返回的任务 ID 打开 `records/tasks/<任务ID>/recording/trial.mp4`。`recording.json` 记录时间、帧数和相机采样情况。使用上面的普通 POST 提交任务时会保存消息和原始图片。需要导出一份录像副本时，可为录制器指定 `--output-dir`。

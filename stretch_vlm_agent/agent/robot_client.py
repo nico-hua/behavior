@@ -9,7 +9,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 _CAMERAS = ("head", "wrist")
-_SKILLS = {"look", "navigate", "pick", "place_on", "place_in", "release"}
+_SKILLS = {"look", "navigate", "move_base", "rotate_base", "pick", "place_on", "place_in", "release"}
 _ACTION_ID = re.compile(r"[a-f0-9]{32}")
 _VECTOR = re.compile(r"\[\s*-?\d[^\[\]]*\]")
 _CONNECTION_ERRORS = (OSError, URLError, HTTPException)
@@ -47,6 +47,7 @@ class RobotClient:
         self.frame_timeout = frame_timeout
         self.poll_interval = poll_interval
         self._action_recorder = None
+        self._cancel_event = None
         self._last_session = None
         self._delivered = {}
         self._deadline = float("inf")
@@ -54,6 +55,12 @@ class RobotClient:
 
     def set_action_recorder(self, recorder):
         self._action_recorder = recorder
+
+    def set_cancel_event(self, event):
+        self._cancel_event = event
+
+    def cancel_requested(self):
+        return self._cancel_event is not None and self._cancel_event.is_set()
 
     def set_deadline(self, deadline):
         """Constrain this task's observations, submissions and polling (monotonic seconds)."""
@@ -125,6 +132,8 @@ class RobotClient:
         sample = _empty_frames("Robot camera observation deadline reached")
         # Reserve time for a complete attempt rather than starting one just as the budget expires.
         while time.monotonic() < deadline:
+            if self.cancel_requested():
+                return _empty_frames("Task cancellation requested")
             started = time.monotonic()
             try:
                 session = self._session(deadline)
@@ -156,18 +165,31 @@ class RobotClient:
         return sample
 
     def _poll(self, action_id, deadline):
+        path = "/actions/" + action_id
+        cancel_sent = False
         while time.monotonic() < deadline:
             try:
-                row = self._json("/actions/" + action_id, deadline)
+                if self.cancel_requested() and not cancel_sent:
+                    # Only this submission's acknowledged ID belongs to this task.
+                    # The cancel endpoint is idempotent if its response is lost.
+                    try:
+                        self._request(path + "/cancel", deadline=deadline, body={})
+                    except _HTTPFailure as exc:
+                        if exc.code != 409:
+                            raise
+                        # The action can finish before its cancellation arrives.
+                    cancel_sent = True
+                row = self._json(path, deadline)
                 if row.get("id") != action_id:
                     raise ValueError("Unexpected action record")
                 status = row["status"]
-                if status in {"succeeded", "failed", "timed_out"}:
+                if status in {"succeeded", "failed", "timed_out", "cancelled"}:
                     # Expose actuator feedback, not the executor's full diagnostic/world state.
                     result = row.get("result") or {}
                     feedback = result.get("api_result") or {}
                     summary = {k: feedback[k] for k in ("pan_deg", "tilt_deg", "target_pan_deg",
-                               "target_tilt_deg", "controller_result") if k in feedback}
+                               "target_tilt_deg", "actual_distance_m", "actual_angle_deg",
+                               "base_xy_yaw", "controller_result") if k in feedback}
                     out = {"status": status, "action_id": action_id,
                            "ended_at": row.get("ended_at"), "feedback": summary}
                     if row.get("error"):
@@ -180,7 +202,7 @@ class RobotClient:
                         except (OSError, ValueError) as exc:
                             out["archive_warning"] = f"Robot action diagnostics could not be saved: {type(exc).__name__}"
                     return out
-                if status not in {"queued", "running"}:
+                if status not in {"queued", "running", "cancelling"}:
                     raise ValueError("Unrecognized action state")
             except _HTTPFailure as exc:
                 if exc.code == 404:
@@ -194,6 +216,8 @@ class RobotClient:
         return _error("unknown", "Action polling deadline reached; execution may continue", action_id)
 
     def run_tool(self, name, args):
+        if self.cancel_requested():
+            return _error("cancelled", "Task cancellation requested before dispatch")
         if not isinstance(args, dict) or "skill" in args:
             return _error("failed", "Invalid skill arguments")
         if time.monotonic() >= self._deadline:
@@ -211,6 +235,8 @@ class RobotClient:
             self._action_recorder.begin(self._last_session)
         deadline = min(self._deadline, time.monotonic() + self.action_timeout)
         try:
+            if self.cancel_requested():
+                return _error("cancelled", "Task cancellation requested before dispatch")
             # POST exactly once. A timeout can mean the request was accepted.
             code, _, raw = self._request("/actions", deadline=deadline, body={"skill": name, **args})
             row = json.loads(raw)

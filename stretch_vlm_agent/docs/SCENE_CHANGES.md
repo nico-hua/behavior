@@ -1,6 +1,6 @@
 # 修改 Stretch 场景
 
-所有路径均相对于服务器上的 `/home/yousatech/behavior/stretch_vlm_agent`。当前启动布局为蓝桌上的 `can` 和 `red_cube`、棕桌上的 `water_bottle`，另有固定的 `trash_bin`。六个对象均可按 ID 导航，三件桌上物品可抓取并放置。下表按你想改变的行为列出修改入口。
+所有路径均相对于服务器上的 `/home/yousatech/behavior/stretch_vlm_agent`。当前启动布局为蓝桌上一个易拉罐（`can`），棕桌上一瓶水（`water_bottle`），另有固定的 `trash_bin`。五个对象均可按 ID 导航。两件桌上物品都能抓取和放置。下表按你想改变的行为列出修改入口。
 
 ## 按变更类型查文件
 
@@ -15,7 +15,7 @@
 
 ### 模型、摆位与机器人技能
 
-- `robot/scene.json` 中的 `name` 是场景 ID。红色方块用 `PrimitiveObject` 的 `primitive_type`、`size` 和 `rgba` 定义；水瓶用 `DatasetObject` 的 `category` 和 `model` 选择服务器上的模型。用米设置位置及尺寸。对数据集模型，用启动后的实际包围盒核对底面和桌面高度。
+- `robot/scene.json` 中的 `name` 是场景 ID。两张桌子是 `PrimitiveObject`，可用 `scale` 调整尺寸、用 `rgba` 设置颜色。水瓶是 `DatasetObject`，由 `category` 和 `model` 选择服务器上的模型。用米设置位置及尺寸。对数据集模型，用启动后的实际包围盒核对底面和桌面高度。
 - `robot/adapter.py` 的 `navigate` 为已有工位选取北侧接近点。当前场景配置中 `trav_map_with_objects` 为 `false`。挪桌或增加大件家具后，要实际走通路线并确认机械臂能从停车点伸到目标。
 - `pick` 对准物体包围盒的水平中心。对低矮物体，`robot/props.py` 的 `grasp_height` 会抬高侧向接近的位置，给腕部和桌沿留出间隙。换成高瘦瓶、带把手的杯或不规则物品时，应验证夹爪能接触正确部位，抬起、收臂后物品仍在夹爪中。`place_on` 通过 `robot/props.py` 的 `table_drop_point`，沿当前伸缩方向寻找桌面内的空位；已注册的其他桌上物品参与避让。若要把装饰品也作为障碍物，需扩展适配器传给该函数的包围盒清单。`place_in` 要求容器模型带 `fillable` 或 `openfillable` 元链接，且实际开口容得下持有物。
 - `agent/tools.py` 的 `NAV_STATION` 汇总可抓物、台面和容器三组枚举。`agent/prompts/system.md` 提供 ID 和用途，当前摆放由模型通过 HEAD、WRIST 观察。沿用 `navigate`、`pick`、`place_on`、`place_in` 的现有请求结构时，HTTP 路由可以复用。
@@ -70,7 +70,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:18765/cameras/head -o /tmp/stretch-scen
 curl --noproxy '*' -fsS http://127.0.0.1:18765/cameras/wrist -o /tmp/stretch-scene-wrist.jpg
 ```
 
-检查物体底部与预期桌面高度、物品间距和画面遮挡。随后用一个目标走完导航、抓取、搬运和放置，等待每个动作终态，再对照 `held`、`on_tables` 或 `inside_trash_bin` 确认释放位置和其他物品的状态。当前布局中，单独抓起易拉罐时，张开的夹爪可能推动旁边的红方块。若任务要求其他物品保持原位，同时比较动作前后每件物品的 `position_m`；仅检查 `on_tables` 会漏掉物品沿桌面滑动的情况。可直接采用接口手册的“红色方块入桶”示例。[手动技能及任务命令](API.md)
+检查物体底部与预期桌面高度、物品间距和画面遮挡。随后用一个目标走完导航、抓取、搬运和放置，等待每个动作终态，再对照 `held`、`on_tables` 或 `inside_trash_bin` 确认释放位置和其他物品的状态。如果后续在同一张桌面放置多件物品，应为张开的夹爪留出间隙。用动作前后的 `position_m` 检查邻近物品是否滑动，即使 `on_tables` 显示它仍在桌上。可直接采用接口手册的水瓶入桶示例。[手动技能及任务命令](API.md)
 
 ```bash
 cd /home/yousatech/behavior/stretch_vlm_agent

@@ -3,6 +3,8 @@ import json
 import math
 import sys
 
+from robot.base_motion import BASE_MOTIONS, base_motion_properties, base_motion_target
+
 
 def _tool(name, description, properties=None, required=(), **constraints):
     return {
@@ -25,7 +27,7 @@ def _object_id(description, *names):
     return {"type": "string", "description": description, "enum": list(names)}
 
 
-GRASPABLE = _object_id("要抓取或已经握持的物体 ID。", "can", "red_cube", "water_bottle")
+GRASPABLE = _object_id("要抓取或已经握持的物体 ID。", "can", "water_bottle")
 SURFACE = _object_id("承接物体的桌面 ID。", "blue_table", "brown_table")
 CONTAINER = _object_id("接收物体的容器 ID。", "trash_bin")
 NAV_STATION = _object_id(
@@ -68,6 +70,18 @@ TOOLS = [
             },
         },
         ("target",),
+    ),
+    _tool(
+        "move_base",
+        "沿车身前后方向低速直行一小段。单次 0.10–0.20 米，例如 distance_m=0.10 表示前进 10 厘米。适合到达工位后让夹爪对准物体。"
+        "动作后结合实际移动距离、底盘位姿和新的双摄观测决定下一步。",
+        base_motion_properties("move_base"), ("distance_m",),
+    ),
+    _tool(
+        "rotate_base",
+        "原地转动车身以微调航向，车身、机械臂和相机随之转动。单次 5–30 度，例如 angle_deg=-5 表示右转 5 度。"
+        "动作后结合实际转角、底盘位姿和新的双摄观测决定下一步。只需转头观察时使用 look。",
+        base_motion_properties("rotate_base"), ("angle_deg",),
     ),
     _tool(
         "pick",
@@ -120,6 +134,8 @@ def parse_tool_call(call):
     if (not isinstance(args, dict) or set(args) - set(properties)
             or set(schema["required"]) - set(args)):
         raise ValueError("参数名称与工具定义不符")
+    if name in BASE_MOTIONS:
+        return name, base_motion_target({"skill": name, **args})
     if name == "look":
         if not args:
             raise ValueError("look 至少需要一个轴的角度")

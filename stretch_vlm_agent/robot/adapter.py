@@ -100,6 +100,14 @@ class StretchAdapter:
                 "gripper_joint_positions": joints[self.finger_idx].tolist(),
                 "base_command": list(self.base_cmd), "gripper_command": self.grip}
 
+    def hold_position(self):
+        """Brake the base and hold measured arm/head positions with the current grasp."""
+        joints = self.robot.get_joint_positions()
+        self.q = joints[self.arm_idx].detach().clone()
+        self.head_target = joints[self.head_idx].detach().cpu().clone()
+        self.nav_goal = None
+        return self.step(self.command())
+
     def base_pose(self):
         pos, quat = self.robot.get_position_orientation()
         x, y, z, w = quat.tolist()
@@ -182,6 +190,70 @@ class StretchAdapter:
                 print("ALIGN", self.step_count, "yaw_error", err, "command", omega, flush=True)
             yield self.command(0., omega)
         raise RuntimeError("Base yaw did not converge")
+
+    def adjust_base(self, *, distance_m=0., angle_deg=0.):
+        """Drive a short relative motion from the current base pose at 30 Hz."""
+        start, initial_yaw = self.base_pose()
+        start_xy = start[:2].copy()
+        forward = np.array([math.cos(initial_yaw), math.sin(initial_yaw)])
+        left = np.array([-forward[1], forward[0]])
+        turning = angle_deg != 0.
+        target_angle = math.radians(angle_deg)
+        angle_tolerance = math.radians(.5 if turning else 1.5)
+        prev_xy, prev_yaw = start_xy, initial_yaw
+        stalled_turn_frames = 0
+        settled = 0
+        self.phase_at("rotate_base" if turning else "move_base")
+        try:
+            for _ in range(150):
+                pos, yaw = self.base_pose()
+                offset = pos[:2] - start_xy
+                measured_distance = float(offset @ forward)
+                measured_angle = wrap(yaw - initial_yaw)
+                drift = float(np.linalg.norm(offset)) if turning else abs(float(offset @ left))
+                if drift > (.03 if turning else .012):
+                    yield self.command()
+                    raise RuntimeError(f"Base drifted {drift:.3f} m off the requested motion")
+
+                distance_error = distance_m - measured_distance
+                yaw_error = wrap(target_angle - measured_angle)
+                speed = angular = 0.
+                # These lower command speeds overcome wheel stiction in the scene.
+                if not turning and abs(distance_error) > .003:
+                    speed = math.copysign(min(.15, max(.115, 2. * abs(distance_error))), distance_error)
+                if abs(yaw_error) > angle_tolerance:
+                    angular = math.copysign(min(.65, max(.46, 3.2 * abs(yaw_error))), yaw_error)
+
+                yaw_step = abs(wrap(yaw - prev_yaw))
+                if turning and angular and yaw_step < math.radians(.04):
+                    stalled_turn_frames += 1
+                    # After eight nearly stationary frames at 30 Hz, pulse the
+                    # wheels at the turning speed also used by orient().
+                    if stalled_turn_frames >= 8:
+                        angular = math.copysign(.85, yaw_error)
+                    if stalled_turn_frames == 10:
+                        stalled_turn_frames = 0
+                else:
+                    stalled_turn_frames = 0
+
+                stopped = np.linalg.norm(pos[:2] - prev_xy) < .0005 and yaw_step < math.radians(.1)
+                if speed == 0. and angular == 0. and stopped:
+                    settled += 1
+                    if settled >= 5:
+                        result = {"base_xy_yaw": [float(pos[0]), float(pos[1]), float(yaw)]}
+                        if turning:
+                            result["actual_angle_deg"] = math.degrees(measured_angle)
+                        else:
+                            result["actual_distance_m"] = measured_distance
+                        return result
+                else:
+                    settled = 0
+                prev_xy, prev_yaw = pos[:2].copy(), yaw
+                yield self.command(speed, angular)
+            yield self.command()
+            raise TimeoutError("Base did not settle at the requested relative pose")
+        finally:
+            self.base_cmd = (0., 0.)
 
     def navigate(self, target):
         self.phase_at("plan_path")
@@ -321,6 +393,8 @@ class StretchAdapter:
         self.nav_goal = None
         if skill == "look":
             return (yield from self.look(target))
+        if skill in ("move_base", "rotate_base"):
+            return (yield from self.adjust_base(**target))
         if skill == "navigate":
             return (yield from self.navigate(target))
         if skill == "pick":

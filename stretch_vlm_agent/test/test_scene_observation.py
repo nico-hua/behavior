@@ -27,15 +27,15 @@ class Body:
 
 
 class GeometryTests(unittest.TestCase):
-    def test_new_skill_targets_expose_their_scene_categories_and_known_color(self):
+    def test_graspable_targets_expose_dataset_categories(self):
         robot = Body("robot_1", "agent", (0, 0, 0))
-        cube = Body("red_cube", "cube", (0, 0, .54))
+        can = Body("can", "can_of_soda", (0, 0, .57))
         bottle = Body("water_bottle", "bottle_of_water", (1, 0, .62))
-        env = SimpleNamespace(scene=SimpleNamespace(objects=[robot, cube, bottle]), robots=[robot])
-        adapter = SimpleNamespace(robot=robot, objects={obj.name: obj for obj in (cube, bottle)})
+        env = SimpleNamespace(scene=SimpleNamespace(objects=[robot, can, bottle]), robots=[robot])
+        adapter = SimpleNamespace(robot=robot, objects={obj.name: obj for obj in (can, bottle)})
         rows, _ = read_geometry(env, adapter)
         self.assertEqual([(row["id"], row["category"], row["color"], row["skill_target"]) for row in rows],
-                         [("red_cube", "cube", "red", True), ("water_bottle", "bottle_of_water", None, True)])
+                         [("can", "can_of_soda", None, True), ("water_bottle", "bottle_of_water", None, True)])
 
     def test_registry_pose_and_collision_bounds_are_live_and_world_framed(self):
         robot = Body("robot_1", "agent", (1, 2, 0), (0, 0, math.sqrt(.5), math.sqrt(.5)))

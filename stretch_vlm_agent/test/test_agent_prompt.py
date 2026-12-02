@@ -13,6 +13,10 @@ class SystemPromptTests(unittest.TestCase):
         ids_in_table = set(re.findall(r"^\| `([a-z_]+)` \|", SYSTEM, re.MULTILINE))
         target = SCHEMAS["navigate"]["properties"]["target"]
         object_schema = next(option for option in target["anyOf"] if option["type"] == "string")
-        self.assertEqual(ids_in_table, {"can", "red_cube", "water_bottle", "blue_table", "brown_table", "trash_bin"})
+        self.assertEqual(ids_in_table, {"can", "water_bottle", "blue_table", "brown_table", "trash_bin"})
         self.assertEqual(ids_in_table, set(object_schema["enum"]))
 
+    def test_prompt_names_navigation_and_both_relative_base_tools(self):
+        for tool in ("navigate", "move_base", "rotate_base"):
+            with self.subTest(tool=tool):
+                self.assertIn(f"`{tool}`", SYSTEM)

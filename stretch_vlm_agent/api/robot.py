@@ -13,6 +13,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 
 from api.agent_socket import AGENT_SOCKET
+from robot.base_motion import BASE_MOTIONS, base_motion_target
 from robot.executor import look_target
 
 
@@ -24,6 +25,7 @@ _OBJECT_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 _ACTION_PATH = re.compile(r"/actions/([0-9a-f]{32})")
 _SKILL_TERMINALS = {
     "SKILL_SUCCEEDED": "succeeded", "SKILL_FAILED": "failed", "SKILL_TIMEOUT": "timed_out",
+    "SKILL_CANCELLED": "cancelled",
 }
 
 
@@ -74,6 +76,8 @@ def _request(value):
     if not isinstance(value, dict):
         raise ValueError("Submit exactly one skill object")
     skill, keys = value.get("skill"), set(value)
+    if isinstance(skill, str) and skill in BASE_MOTIONS:
+        return {"skill": skill, **base_motion_target(value)}
     if skill == "look":
         return {"skill": skill, **look_target(value)}
     if skill == "release" and keys == {"skill"}:
@@ -87,7 +91,7 @@ def _request(value):
     ):
         return {"skill": skill, "object": _object(value.get("object", value.get("object_id"))),
                 "target": _object(value["target"])}
-    raise ValueError("Expected navigate, pick, place_on, place_in, release or look with its required fields")
+    raise ValueError("Expected navigate, move_base, rotate_base, pick, place_on, place_in, release or look with its required fields")
 
 
 class SkillAPI:
@@ -108,6 +112,7 @@ class SkillAPI:
         self._lock = threading.Lock()
         self._records = OrderedDict()
         self._active = self._latest = None
+        self._cancel = threading.Event()
         self._ready = self._ever_ready = self._closed = False
         self._state = {}
         self._sample = None
@@ -216,6 +221,29 @@ class SkillAPI:
                 raise _Problem(404, "Unknown action ID")
             return copy.deepcopy(self._records[uid])
 
+    def _cancel_action(self, uid):
+        with self._lock:
+            row = self._records.get(uid)
+            if row is None:
+                raise _Problem(404, "Unknown action ID")
+            if row["operation"] != "skill":
+                raise _Problem(409, "Scene resets cannot be cancelled")
+            if row["status"] == "cancelled":
+                return copy.deepcopy(row)
+            if self._active != uid:
+                raise _Problem(409, "This action has already finished")
+            if row["status"] == "queued":
+                row.update(status="cancelled", ended_at=_utc())
+                self._active = None
+            else:
+                self._cancel.set()
+                row["status"] = "cancelling"
+            return copy.deepcopy(row)
+
+    def action_cancel_requested(self):
+        """Read on the simulator thread between steps of the single active skill."""
+        return self._cancel.is_set()
+
     def _submit(self, request, operation="skill"):
         with self._lock:
             if self._closed:
@@ -231,6 +259,7 @@ class SkillAPI:
             if len(self._records) >= _MAX_HISTORY:
                 self._records.popitem(last=False)
             self._records[uid] = row
+            self._cancel.clear()
             self._active = self._latest = uid
             return copy.deepcopy(row)
 
@@ -274,7 +303,7 @@ class SkillAPI:
                     raise ValueError("Executor returned an invalid terminal status")
                 result = _json_copy(output)
                 status = _SKILL_TERMINALS[result["status"]]
-                if status != "succeeded":
+                if status in ("failed", "timed_out"):
                     error = {"type": result.get("error_type") or result["status"],
                              "message": result.get("error_message") or "The skill did not complete"}
         except Exception as exc:

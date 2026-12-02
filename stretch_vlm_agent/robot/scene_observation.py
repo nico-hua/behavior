@@ -1,8 +1,7 @@
 """Read world-frame scene geometry on the simulation thread."""
 import math
 
-_NAMED_GEOMETRY = {"blue_table": ("table", "blue"), "brown_table": ("table", "brown"),
-                   "red_cube": ("cube", "red")}
+_NAMED_GEOMETRY = {"blue_table": ("table", "blue"), "brown_table": ("table", "brown")}
 
 
 def _vector(values):

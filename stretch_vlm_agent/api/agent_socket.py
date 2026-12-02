@@ -12,6 +12,7 @@ import stat
 
 AGENT_SOCKET = Path(__file__).resolve().parents[1] / "runtime" / "agent.sock"
 TASK_PATH = re.compile(r"/tasks/([0-9a-f]{32})")
+TASK_CANCEL_PATH = re.compile(TASK_PATH.pattern + "/cancel")
 MAX_TASK_BODY = 32 * 1024
 
 
@@ -29,7 +30,7 @@ class _UnixConnection(http.client.HTTPConnection):
 def request_agent(socket_path, method, path, body):
     """Forward only task routes. A POST is made at most once, including on timeout."""
     if not ((method == "GET" and (path == "/health" or TASK_PATH.fullmatch(path))) or
-            (method == "POST" and path == "/tasks")):
+            (method == "POST" and (path == "/tasks" or TASK_CANCEL_PATH.fullmatch(path)))):
         raise ValueError("Unknown Agent route")
     headers = {"Content-Type": "application/json"} if body is not None else {}
     with closing(_UnixConnection(socket_path)) as conn:

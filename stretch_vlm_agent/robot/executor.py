@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from numbers import Real
 from pathlib import Path
 
+from robot.base_motion import BASE_MOTIONS, base_motion_target
+
 
 _PLACEMENT_FIELDS = {"object_id": ("object", "object_id"), "target": ("target",)}
 _FIELDS = {
@@ -26,6 +28,10 @@ _MONITOR_CONTEXT_FIELDS = (
     "start_time", "end_time", "steps", "start_step", "end_step", "phase", "error_type",
 )
 _SAMPLE_INTERVAL = 25
+
+
+class _SkillCancelled(Exception):
+    pass
 
 
 def _monitor_context(ctx):
@@ -81,10 +87,12 @@ def parse_skill_step(step):
     if not isinstance(step, dict):
         raise TypeError("A skill step must be a JSON object")
     skill = _identifier(step.get("skill"))
+    if skill in BASE_MOTIONS:
+        return skill, base_motion_target(step), None
     if skill == "look":
         return skill, look_target(step), None
     if skill not in _FIELDS:
-        raise ValueError("Expected a skill name from " + ", ".join((*_FIELDS, "look")))
+        raise ValueError("Expected a skill name from " + ", ".join((*_FIELDS, "look", *BASE_MOTIONS)))
     allowed = {"skill"}
     values = {}
     for field, aliases in _FIELDS[skill].items():
@@ -118,7 +126,8 @@ class RobotSkillExecutor:
     request identifiers, timing, status, error type and public observations.
     """
 
-    def __init__(self, adapter, event_path: Path, monitors=(), max_steps=600, timeout_s=120):
+    def __init__(self, adapter, event_path: Path, monitors=(), max_steps=600, timeout_s=120,
+                 cancel_requested=None):
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 0:
             raise ValueError("max_steps must be a nonnegative integer")
         if (isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float))
@@ -130,6 +139,7 @@ class RobotSkillExecutor:
         self.monitors = tuple(monitors)
         self.max_steps = max_steps
         self.timeout_s = timeout_s
+        self.cancel_requested = cancel_requested
         self._lock = threading.Lock()
 
     def navigate(self, target):
@@ -228,7 +238,9 @@ class RobotSkillExecutor:
             ctx["steps"] = ctx["end_step"] - start_step
             ctx["end_time"] = _utc_now()
             ctx["status"] = "SKILL_SUCCEEDED"
-            if failure is not None:
+            if isinstance(failure, _SkillCancelled):
+                ctx["status"] = "SKILL_CANCELLED"
+            elif failure is not None:
                 ctx["status"] = "SKILL_TIMEOUT" if isinstance(failure, TimeoutError) else "SKILL_FAILED"
                 ctx["error_type"] = type(failure).__name__
                 ctx["error_message"] = str(failure)
@@ -249,6 +261,14 @@ class RobotSkillExecutor:
         completed = False
         try:
             while True:
+                # Check between complete control ticks: each yielded command has
+                # already been applied, including the current gripper setpoint.
+                if self.cancel_requested is not None and self.cancel_requested():
+                    last = self._public_observation(self.adapter.hold_position())
+                    ctx["end_step"] = self.adapter.step_count
+                    ctx["steps"] = ctx["end_step"] - ctx["start_step"]
+                    ctx["phase"] = last["phase"]
+                    raise _SkillCancelled()
                 self._check_time(deadline)
                 try:
                     action = next(actions)

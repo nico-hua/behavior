@@ -2,15 +2,10 @@
 import base64
 import json
 import time
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from agent.model_transport import ModelError, post_chat
 from agent.prompt import SYSTEM
 from agent.tools import TOOLS, parse_tool_call
-
-
-class ModelError(RuntimeError):
-    pass
 
 
 class IncompleteReply(ModelError):
@@ -23,6 +18,10 @@ class ArchiveError(RuntimeError):
     pass
 
 
+class _TaskCancelled(Exception):
+    pass
+
+
 def _record_message(archive, message, step, *, images=None):
     if archive is not None:
         try:
@@ -31,30 +30,11 @@ def _record_message(archive, message, step, *, images=None):
             raise ArchiveError("message_archive_write_failed") from exc
 
 
-class _NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def _chat(config, messages, timeout):
+def _chat(config, messages, timeout, cancel_requested):
     """Use a single request per decision. Transport failures never replay a robot tool."""
     payload = {"model": config.model, "messages": messages, "tools": TOOLS, "stream": False}
-    req = Request(config.base_url.rstrip("/") + "/chat/completions",
-                  data=json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"),
-                  headers={"Authorization": "Bearer " + config.api_key, "Content-Type": "application/json"})
-    try:
-        with build_opener(_NoRedirects()).open(req, timeout=timeout) as response:
-            reply = json.load(response)
-    except HTTPError as exc:
-        exc.close()
-        hint = {400: "检查模型的图像、工具与消息格式支持", 401: "检查 API key 和地域",
-                403: "检查模型授权、API key 和地域", 404: "检查基础地址与模型名",
-                429: "检查模型限流或额度"}.get(exc.code, "检查模型服务状态")
-        raise ModelError(f"VLM HTTP {exc.code}，{hint}") from None
-    except (TimeoutError, URLError, OSError) as exc:
-        raise ModelError(f"VLM 连接失败（{type(exc).__name__}）") from None
-    except (ValueError, UnicodeError):
-        raise ModelError("VLM 响应不是有效 JSON") from None
+    reply = post_chat(config.base_url.rstrip("/") + "/chat/completions", payload,
+                      config.api_key, timeout, cancel_requested)
     try:
         choice = reply["choices"][0]
         reason = choice.get("finish_reason")
@@ -120,6 +100,12 @@ def run_task(config, robot, instruction, emit, archive=None):
     """Run one user task with serial tools and fresh dual-camera feedback."""
     deadline = time.monotonic() + config.task_timeout
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": instruction}]
+    cancel_requested = getattr(robot, "cancel_requested", lambda: False)
+
+    def check_cancelled():
+        if cancel_requested():
+            raise _TaskCancelled()
+
     def timed_out():
         return {"status": "incomplete", "answer": "任务已到达时间上限。", "error": "task_timeout"}
 
@@ -128,7 +114,9 @@ def run_task(config, robot, instruction, emit, archive=None):
             _record_message(archive, message, 0)
         if hasattr(robot, "set_deadline"):
             robot.set_deadline(deadline)
+        check_cancelled()
         session, has_images = _observation(messages, robot, None, 0, emit, archive)
+        check_cancelled()
         if not session:
             return {"status": "failed", "answer": "机器人会话尚未就绪。", "error": "robot_unavailable"}
         if not has_images:
@@ -140,12 +128,17 @@ def run_task(config, robot, instruction, emit, archive=None):
             if remaining <= 0:
                 return timed_out()
             emit({"event": "model_call", "step": step})
+            check_cancelled()
             try:
-                msg = _chat(config, messages, remaining)
+                msg = _chat(config, messages, remaining, cancel_requested)
             except IncompleteReply as exc:
                 _record_message(archive, exc.message, step)
                 raise
+            except ModelError:
+                check_cancelled()
+                raise
             _record_message(archive, msg, step)
+            check_cancelled()
             if time.monotonic() >= deadline:
                 return timed_out()
             calls = msg.get("tool_calls")
@@ -175,6 +168,7 @@ def run_task(config, robot, instruction, emit, archive=None):
                     result = {"status":"failed", "error":str(exc)}
                 else:
                     emit({"event":"tool_call", "step":step, "tool":name, "arguments":args})
+                    check_cancelled()
                     if name == "observe":
                         result = {"status":"succeeded", "observation_follows":True}
                     else:
@@ -195,11 +189,15 @@ def run_task(config, robot, instruction, emit, archive=None):
                     return {"status":"incomplete", "answer":"机器人动作结果尚未确认，已停止后续操作。",
                             "error":"unknown_action_result", "action_id":uid}
                 messages.append(tool_message)
+            check_cancelled()
             if time.monotonic() >= deadline:
                 return timed_out()
             current_session, _ = _observation(messages, robot, ended_at, step, emit, archive)
+            check_cancelled()
             if current_session != session:
                 return {"status":"incomplete", "answer":"机器人会话发生变化，已停止当前任务。", "error":"session_changed"}
+    except _TaskCancelled:
+        return {"status": "cancelled", "answer": "任务已取消。"}
     except ArchiveError:
         return {"status": "failed", "answer": "消息轨迹写入失败，任务已停止。", "error": "message_archive_write_failed"}
     except ModelError as exc:

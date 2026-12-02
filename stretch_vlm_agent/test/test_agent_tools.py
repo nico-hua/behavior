@@ -12,7 +12,7 @@ def parse(name, **arguments):
 class AgentToolTests(unittest.TestCase):
     def test_named_targets_match_advertised_roles(self):
         nav = SCHEMAS["navigate"]["properties"]["target"]["anyOf"][0]
-        graspable = {"can", "red_cube", "water_bottle"}
+        graspable = {"can", "water_bottle"}
         self.assertEqual(set(nav["enum"]), graspable | {"blue_table", "brown_table", "trash_bin"})
         for target in nav["enum"]:
             self.assertEqual(parse("navigate", target=target), {"target": target})
@@ -37,8 +37,12 @@ class AgentToolTests(unittest.TestCase):
             ("place_on", {"object": "can", "target": "trash_bin"}),
             ("place_in", {"object": "can", "target": "brown_table"}),
             ("place_in", {"object": "blue_table", "target": "trash_bin"}),
-            ("place_in", {"object": "red_cube", "target": "water_bottle"}),
-            ("place_on", {"object": "water_bottle", "target": "red_cube"}),
+            ("place_in", {"object": "can", "target": "water_bottle"}),
+            ("place_on", {"object": "water_bottle", "target": "can"}),
+            ("navigate", {"target": "red_cube"}),
+            ("pick", {"target": "red_cube"}),
+            ("place_in", {"object": "red_cube", "target": "trash_bin"}),
+            ("place_on", {"object": "red_cube", "target": "blue_table"}),
         ]:
             with self.subTest(tool=tool, arguments=arguments), self.assertRaises(ValueError):
                 parse(tool, **arguments)
@@ -68,6 +72,21 @@ class AgentToolTests(unittest.TestCase):
             for angle in (lo - .01, hi + .01, "1", True):
                 with self.assertRaises(ValueError):
                     parse("look", **{axis: angle})
+
+    def test_relative_base_tools_validate_signed_ranges(self):
+        for name, key, low, high, below_min in [("move_base", "distance_m", .10, .20, .03),
+                                               ("rotate_base", "angle_deg", 5, 30, 1)]:
+            rule = SCHEMAS[name]["properties"][key]
+            self.assertEqual(rule["anyOf"], [{"minimum": -high, "maximum": -low},
+                                            {"minimum": low, "maximum": high}])
+            for value in (-high, -low, low, high):
+                with self.subTest(tool=name, value=value):
+                    self.assertEqual(parse(name, **{key: value}), {key: value})
+            for args in [{}, {key: low, "target": "can"}, *({key: value} for value in (
+                -0.0, below_min, -below_min, low - .001, -low + .001, high + .001, -high - .001, True, str(low), None,
+                float("nan"), float("inf"), 10**500))]:
+                with self.subTest(tool=name, args=args), self.assertRaises(ValueError):
+                    parse(name, **args)
 
     def test_no_argument_tools_reject_extra_fields(self):
         for name in ("observe", "get_robot_pose", "release"):

@@ -5,11 +5,12 @@
 | 想做什么 | 接口 |
 | --- | --- |
 | 让机器人执行一段自然语言指令 | `POST /tasks`、`GET /tasks/{task_id}` |
+| 取消正在执行的自然语言任务 | `POST /tasks/{task_id}/cancel` |
 | 查看模型配置和当前任务 | `GET /agent/health` |
 | 查看仿真就绪状态、当前动作或会话 | `GET /health`、`GET /status` |
 | 列出场景物品，读取底盘坐标 | `GET /scene/objects`、`GET /robot/pose` |
 | 获取头部、腕部画面 | `GET /cameras/head`、`GET /cameras/wrist` |
-| 手动执行一个机器人技能 | `POST /actions`、`GET /actions/{action_id}` |
+| 手动执行、查询或取消一个机器人技能 | `POST /actions`、`GET /actions/{action_id}`、`POST /actions/{action_id}/cancel` |
 | 恢复当前场景的启动状态 | `POST /reset`，通过 `GET /actions/{action_id}` 查询结果 |
 
 ## 自然语言任务
@@ -24,7 +25,7 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/tasks' \
   -d '{"task":"看看蓝色桌上有什么，并说明你依据的是头部还是腕部画面。"}' -w '\n'
 ```
 
-同一时间只受理一个 Agent 任务。已有任务排队或运行时返回 409，可先查看 `GET /agent/health` 的 `active_task_id`。任务描述为空、类型不对或有额外字段时返回 400。Agent 未启动或模型配置未填完整时可能返回 503。
+同一时间只受理一个 Agent 任务。已有任务排队、运行或正在取消时返回 409，可先查看 `GET /agent/health` 的 `active_task_id`。任务描述为空、类型不对或有额外字段时返回 400。Agent 未启动或模型配置未填完整时可能返回 503。
 
 ### `GET /tasks/{task_id}` · 查询任务结果和轨迹
 
@@ -37,13 +38,26 @@ read -r -p '请粘贴任务 ID 并回车：' task_id &&
 
 | 返回字段 | 含义 |
 | --- | --- |
-| `status` | 初始为 `queued`，执行中为 `running`。终态包括 `succeeded`（模型已给出最终答复）、`incomplete`（如超时、空答复或动作结果未知）和 `failed`（如模型请求失败） |
+| `status` | `queued` 排队中，`running` 执行中，`cancelling` 正在取消。终态为 `succeeded`（模型已给出答复）、`incomplete`（如超时或动作结果未知）、`failed`（如模型请求失败）或 `cancelled`（已取消） |
 | `task`、`answer`、`error` | 原始任务、Agent 最终答复和错误信息 |
 | `created_at`、`started_at`、`ended_at` | 任务受理、开始和结束的 UTC 时间 |
 | `steps` | 按时间排列的观测、模型调用、工具调用和工具结果。物理动作结果中的 `action_id` 可用于查询该动作 |
 | `message_log` | 消息文件相对于任务归档根目录的路径。默认根目录为项目下的 `records/tasks/`。同次任务的原图在 `<任务ID>/images/`，历史任务可能返回 `null` |
 
 任务 ID 格式错误或不存在时返回 404。查询已结束的任务仍返回 HTTP 200。正文的 `status` 描述 Agent 运行状态，`answer` 保存模型的答复。用户目标是否实现可结合消息、机载图像和动作记录独立复核。归档结构、双摄消息和录像方法见[Agent 使用指南](AGENT_GUIDE.md)。
+
+### `POST /tasks/{task_id}/cancel` · 取消任务
+
+在 Bash 中一起复制下面两行，按提示粘贴 `POST /tasks` 返回的任务 ID 并回车。请求无需正文。
+
+```bash
+read -r -p '请粘贴任务 ID 并回车：' task_id &&
+  curl --noproxy '*' -sS -X POST "http://127.0.0.1:18765/tasks/$task_id/cancel" -w '\n'
+```
+
+返回的 `status` 为 `cancelling`（HTTP 202）时，Agent 已接收请求。它会结束对当前模型回复的等待，停止下发新技能，并按动作 ID 请求停止本任务正在执行的技能。用上面的任务查询命令查看终态。正常取消后状态为 `cancelled`。如果动作结果无法确认，或 Agent 在取消途中重启，任务以 `incomplete` 结束，原因见 `error`。已执行的移动与抓放会保留在场景里，任务已有的消息、图像和动作记录仍可查看。
+
+对已取消的任务重复调用会返回 `cancelled`（HTTP 200）。已经以其他状态结束的任务返回 409，未知 ID 返回 404。
 
 ### `GET /agent/health` · 查看 Agent 是否可接单
 
@@ -77,7 +91,7 @@ curl --noproxy '*' -sS 'http://127.0.0.1:18765/status' -w '\n'
 curl --noproxy '*' -sS 'http://127.0.0.1:18765/scene/objects' -w '\n'
 ```
 
-`objects` 包含当前注册的非机器人物体，也包括地板、墙体等环境对象。每项有对象 `id`、类别 `category`、颜色标签 `color`、是否可作为技能目标的 `skill_target`、世界位置 `position_m`、四元数 `orientation_xyzw` 和轴对齐包围盒 `aabb_m`。包围盒以米为单位，含 `min`、`max`，纯显示对象的值为 `null`。红色方块和两张桌子的颜色标签分别为 `red`、`blue`、`brown`，其他物体可能没有颜色标签。
+`objects` 包含当前注册的非机器人物体，也包括地板、墙体等环境对象。每项有对象 `id`、类别 `category`、颜色标签 `color`、是否可作为技能目标的 `skill_target`、世界位置 `position_m`、四元数 `orientation_xyzw` 和轴对齐包围盒 `aabb_m`。包围盒以米为单位，含 `min`、`max`，纯显示对象的值为 `null`。蓝桌和棕桌的颜色标签分别为 `blue` 和 `brown`，其他物体可能没有颜色标签。
 
 以下命令用 `jq` 筛出可作为技能参数的对象。
 
@@ -90,7 +104,7 @@ curl --noproxy '*' -fsS 'http://127.0.0.1:18765/scene/objects' |
 
 | 技能角色 | 对象 ID | 初始摆位 |
 | --- | --- | --- |
-| 可抓取，可作为放置动作的 `object` | `can`（易拉罐）、`red_cube`（红色方块） | 蓝桌上，红色方块在罐子旁 |
+| 可抓取，可作为放置动作的 `object` | `can`（易拉罐） | 蓝桌上 |
 | 可抓取，可作为放置动作的 `object` | `water_bottle`（水瓶） | 棕桌上 |
 | `place_on.target` 台面 | `blue_table`、`brown_table` | 两张固定矮桌 |
 | `place_in.target` 容器 | `trash_bin` | 桌旁的垃圾桶 |
@@ -138,11 +152,11 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
 
 成功后，`result.api_result` 中的 `pan_deg`、`tilt_deg` 是实测角度，`target_pan_deg`、`target_tilt_deg` 是目标角度。可再获取头部图像确认视野。
 
-**导航 `navigate`。** 要靠近一个物体，令 `target` 为其对象 ID。下例前往红色方块附近。
+**导航 `navigate`。** 要靠近一个物体，令 `target` 为其对象 ID。下例前往水瓶附近。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"navigate","target":"red_cube"}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"navigate","target":"water_bottle"}' -w '\n'
 ```
 
 也可以按世界坐标导航。`target` 接受 `[x, y]` 或 `[x, y, yaw]`。位置以米为单位，航向以弧度为单位。
@@ -152,25 +166,57 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
   -H 'Content-Type: application/json' -d '{"skill":"navigate","target":[-0.45,0,0.25]}' -w '\n'
 ```
 
-**抓取 `pick`。** 靠近目标后，将 `target` 设为 `can`、`red_cube` 或 `water_bottle`。下例抓取红色方块。
+**底盘前进或后退 `move_base`。** `distance_m` 是沿动作开始时车头方向的相对位移，单位为米。单次距离的绝对值为 0.10–0.20 米（含边界）。正值前进，负值后退。前进 10 厘米的命令如下。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"pick","target":"red_cube"}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"move_base","distance_m":0.10}' -w '\n'
 ```
 
-**放到表面 `place_on`。** `object` 填已抓住的物体，`target` 填目标台面。机器人持有红色方块且到达棕桌旁时，可执行下面的放置动作。
+后退 10 厘米。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"place_on","object":"red_cube","target":"brown_table"}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"move_base","distance_m":-0.10}' -w '\n'
 ```
 
-**放入容器 `place_in`。** `object` 填已抓住的物体，`target` 填容器。机器人持有红色方块且到达垃圾桶旁时，可执行下面的投放动作。
+**底盘原地左转或右转 `rotate_base`。** `angle_deg` 是相对动作开始时车身朝向的转角，单位为度。单次转角的绝对值为 5–30 度（含边界）。正值左转，负值右转。左转 5 度的命令如下。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"place_in","object":"red_cube","target":"trash_bin"}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"rotate_base","angle_deg":5}' -w '\n'
+```
+
+右转 5 度。
+
+```bash
+curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
+  -H 'Content-Type: application/json' -d '{"skill":"rotate_base","angle_deg":-5}' -w '\n'
+```
+
+上面的命令每次选择一个执行。根据返回的动作 ID 查询 `GET /actions/{action_id}`，等到终态后再提交下一个。成功时，`result.api_result.actual_distance_m` 或 `result.api_result.actual_angle_deg` 为带符号的实测位移或转角。`result.api_result.base_xy_yaw` 给出结束时的世界位姿 `[x, y, yaw]`，位置用米，航向用弧度。较远目标先用 `navigate` 接近，再按车身朝向微调。相机可以随头部转动，单纯调整视野请用 `look`。
+
+当前控制器以直行距离误差不超过 3 毫米、转角误差不超过 0.5 度作为对应动作的到位条件，并在底盘停稳后返回结果。原地转动时也可能有少量地面滑移；需要精确对齐时，结合实测位姿和新画面判断下一步。
+
+**抓取 `pick`。** 靠近目标后，将 `target` 设为 `can` 或 `water_bottle`。下例抓取水瓶。
+
+```bash
+curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
+  -H 'Content-Type: application/json' -d '{"skill":"pick","target":"water_bottle"}' -w '\n'
+```
+
+**放到表面 `place_on`。** `object` 填已抓住的物体，`target` 填目标台面。机器人持有水瓶且到达蓝桌旁时，可执行下面的放置动作。
+
+```bash
+curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
+  -H 'Content-Type: application/json' -d '{"skill":"place_on","object":"water_bottle","target":"blue_table"}' -w '\n'
+```
+
+**放入容器 `place_in`。** `object` 填已抓住的物体，`target` 填容器。机器人持有水瓶且到达垃圾桶旁时，可执行下面的投放动作。
+
+```bash
+curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
+  -H 'Content-Type: application/json' -d '{"skill":"place_in","object":"water_bottle","target":"trash_bin"}' -w '\n'
 ```
 
 **原地松爪 `release`。** 在当前位置打开夹爪。如已夹住物体，松开后物体会在此处落下。
@@ -180,7 +226,7 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
   -H 'Content-Type: application/json' -d '{"skill":"release"}' -w '\n'
 ```
 
-手动搬运时，每一步先等上一步的动作 ID 返回 `succeeded`。例如，把红色方块放进垃圾桶的顺序是 `navigate(red_cube)`、`pick(red_cube)`、`navigate(trash_bin)`、`place_in(red_cube, trash_bin)`。将前两步的目标和最后一步的持有物换成 `water_bottle`，即可改为搬运水瓶。也可以把完整目标作为一条自然语言任务提交给 Agent。
+手动搬运时，每一步先等上一步的动作 ID 返回 `succeeded`。例如，把水瓶放进垃圾桶的顺序是 `navigate(water_bottle)`、`pick(water_bottle)`、`navigate(trash_bin)`、`place_in(water_bottle, trash_bin)`。也可以把完整目标作为一条自然语言任务提交给 Agent。
 
 ### `GET /actions/{action_id}` · 查询技能或重置的结果
 
@@ -191,13 +237,24 @@ read -r -p '请粘贴动作 ID 并回车：' action_id &&
   curl --noproxy '*' -sS "http://127.0.0.1:18765/actions/$action_id" -w '\n'
 ```
 
-响应含 `id`、`request`、`operation`、`status`、`result`、`error`，以及提交、开始和结束时间。`queued` 和 `running` 表示尚未结束，终态为 `succeeded`、`failed` 或 `timed_out`。可用 `result.skill_id` 对照仿真日志中的同次技能事件。当前机器人进程保留最近 128 条动作记录。未知、已淘汰或上一会话的动作 ID 返回 404。Agent 已归档任务的结果和步骤可继续通过任务接口查询。
+响应含 `id`、`request`、`operation`、`status`、`result`、`error`，以及提交、开始和结束时间。`queued`、`running` 和 `cancelling` 表示尚未结束，终态为 `succeeded`、`failed`、`timed_out` 或 `cancelled`。可用 `result.skill_id` 对照仿真日志中的同次技能事件。当前机器人进程保留最近 128 条动作记录。未知、已淘汰或上一会话的动作 ID 返回 404。Agent 已归档任务的结果和步骤可继续通过任务接口查询。
+
+### `POST /actions/{action_id}/cancel` · 取消一次技能
+
+手动提交技能后，可用该次动作 ID 停止这一个技能。要结束整个 Agent 任务，请使用前面的任务取消接口。
+
+```bash
+read -r -p '请粘贴动作 ID 并回车：' action_id &&
+  curl --noproxy '*' -sS -X POST "http://127.0.0.1:18765/actions/$action_id/cancel" -w '\n'
+```
+
+排队中的技能可以直接取消（HTTP 200）。运行中的技能进入 `cancelling`（HTTP 202），可通过原动作查询接口查看终态。重复取消已取消的技能返回 200。场景重置或以其他状态结束的技能返回 409，未知动作 ID 返回 404。
 
 ## 场景重置
 
 ### `POST /reset` · 恢复启动时的机器人和场景
 
-在当前仿真会话内恢复启动快照。成功后，底盘回到起始位姿，伸缩臂收回，夹爪张开，易拉罐和红色方块回到蓝桌，水瓶回到棕桌，头部恢复启动视角。下面的命令发送一次空请求。
+在当前仿真会话内恢复启动快照。成功后，底盘回到起始位姿，伸缩臂收回，夹爪张开，易拉罐回到蓝桌，水瓶回到棕桌，头部恢复启动视角。下面的命令发送一次空请求。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/reset' -w '\n'
@@ -227,6 +284,6 @@ curl --noproxy '*' -fsS 'http://127.0.0.1:18765/openapi.json' -o stretch-openapi
 | 200 / 202 | 查询成功 / 异步请求已受理。对已受理的任务或动作，按返回的 ID 查询终态 |
 | 400 / 415 | 检查 JSON、必填字段和角度范围。发送 JSON 时使用 `Content-Type: application/json` |
 | 404 | 检查路径、ID 和对应的查询接口。动作 ID 和任务 ID 分别由各自的提交接口返回 |
-| 409 | 对应服务已有操作。机器人状态查 `/status`，Agent 任务查 `/agent/health` |
+| 409 | 提交时已有操作，或请求取消的任务或动作已经以其他状态结束。机器人状态查 `/status`，Agent 任务查 `/agent/health` |
 | 413 | 请求体过大。`/actions` 和 `/reset` 上限 8 KiB，`/tasks` 上限 32 KiB |
 | 502 / 503 | 检查 Agent 进程、机器人就绪状态、相机首帧或错误正文。提交后若响应中断，先检查活动任务或动作，避免重复下发 |

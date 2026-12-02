@@ -79,7 +79,7 @@ def main():
             overview = OverviewWriter(overview_file)
         initial_scene = SceneReset.capture(env, adapter)
         executor = RobotSkillExecutor(adapter, args.session / "skill_events.jsonl",
-                                      max_steps=600, timeout_s=180)
+                                      max_steps=600, timeout_s=180, cancel_requested=api.action_cancel_requested)
         props = {name: adapter.resolve(name) for name in INITIAL_TABLES}
         bin_obj = adapter.resolve("trash_bin")
         tables = {name: adapter.resolve(name) for name in dict.fromkeys(INITIAL_TABLES.values())}

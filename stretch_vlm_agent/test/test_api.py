@@ -29,8 +29,127 @@ class APITests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_relative_base_actions_reach_executor_and_return_measured_feedback(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from robot.executor import RobotSkillExecutor
+
+        self.ready()
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = SimpleNamespace(robot_id="robot_1", step_count=0, phase=None)
+            executor = RobotSkillExecutor(adapter, Path(directory) / "events.jsonl")
+            for name, key, value, measured_key in [
+                *(("move_base", "distance_m", value, "actual_distance_m") for value in (-.20, -.10, .10, .20)),
+                *(("rotate_base", "angle_deg", value, "actual_angle_deg") for value in (-30, -10, -5, 5, 10, 30)),
+            ]:
+                payload = {"skill": name, key: value}
+                feedback = {measured_key: value * .99, "base_xy_yaw": [.15, .22, -.03]}
+
+                def actions(skill, target, object_id):
+                    self.assertEqual((skill, target, object_id), (name, {key: value}, None))
+                    yield from ()
+                    return feedback
+
+                adapter.actions = actions
+                code, row = self.http("POST", "/actions", payload)
+                self.assertEqual(code, 202, row)
+                self.assertEqual(row["request"], payload)
+                self.assertTrue(self.api.run_one(executor.execute_step))
+                code, result = self.http("GET", "/actions/" + row["id"])
+                self.assertEqual((code, result["status"]), (200, "succeeded"), result)
+                self.assertEqual(result["result"]["api_result"], feedback)
+
+    def test_invalid_relative_base_requests_do_not_enter_the_queue(self):
+        from robot.executor import parse_skill_step
+
+        self.ready()
+        for name, key, low, high, below_min in [("move_base", "distance_m", .10, .20, .03),
+                                               ("rotate_base", "angle_deg", 5, 30, 1)]:
+            for fields in [{}, {key: low, "target": "can"}, *({key: value} for value in (
+                0, below_min, -below_min, low - .001, -low + .001, high + .001, -high - .001, True, str(low), None, float("nan"),
+                float("-inf"), 10**500))]:
+                payload = {"skill": name, **fields}
+                with self.subTest(payload=payload):
+                    self.assertEqual(self.http("POST", "/actions", payload)[0], 400)
+                    with self.assertRaises(ValueError):
+                        parse_skill_step(payload)
+        self.assertFalse(self.http("GET", "/status")[1]["busy"])
+
     def ready(self):
         self.api.set_state(ready=True, state={"camera": "streaming"})
+
+    def test_cancel_queued_action_and_repeat_after_another_action_starts(self):
+        self.ready()
+        first = self.api._submit({"skill": "release"})["id"]
+        path = f"/actions/{first}/cancel"
+        code, row = self.http("POST", path)
+        self.assertEqual((code, row["status"], row["started_at"]), (200, "cancelled", None))
+        self.assertTrue(row["ended_at"])
+        self.assertFalse(self.api.run_one(lambda _: self.fail("cancelled action was dispatched")))
+        second = self.api._submit({"skill": "release"})["id"]
+
+        def execute(_):
+            self.assertEqual(self.http("POST", path), (200, row))
+            self.assertFalse(self.api.action_cancel_requested())
+            self.assertEqual(self.api._status()["active_action_id"], second)
+            return {"status": "SKILL_SUCCEEDED"}
+
+        self.assertTrue(self.api.run_one(execute))
+        self.assertEqual(self.http("POST", f"/actions/{second}/cancel")[0], 409)
+        self.assertEqual(self.http("POST", "/actions/" + "a" * 32 + "/cancel")[0], 404)
+        reset = self.api._submit({}, operation="reset")["id"]
+        self.assertEqual(self.http("POST", f"/actions/{reset}/cancel")[0], 409)
+        self.assertEqual(self.api._get_action(reset)["status"], "queued")
+
+    def test_running_cancel_stops_executor_at_next_tick_and_records_it(self):
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from robot.executor import RobotSkillExecutor
+
+        self.ready()
+        uid = self.api._submit({"skill": "pick", "target": "can"})["id"]
+        path = f"/actions/{uid}/cancel"
+        phases = []
+        adapter = SimpleNamespace(robot_id="robot_1", step_count=0, phase="extend")
+
+        def actions(*args, **kwargs):
+            try:
+                yield "extend"
+                self.fail("a second skill command was prepared after cancellation")
+            finally:
+                phases.append("closed")
+
+        def step(command):
+            adapter.step_count += 1
+            phases.append(command)
+            # Simulate a cancellation arriving while the main thread applies this tick.
+            for _ in range(2):
+                code, row = self.http("POST", path)
+                self.assertEqual((code, row["status"], row["ended_at"]), (202, "cancelling", None))
+            self.assertEqual(self.http("POST", "/actions", {"skill": "release"})[0], 409)
+            return {"phase": adapter.phase}
+
+        def hold():
+            phases.append("hold")
+            adapter.step_count += 1
+            return {"phase": adapter.phase, "base_command": [0., 0.]}
+
+        adapter.actions, adapter.step, adapter.hold_position = actions, step, hold
+        with tempfile.TemporaryDirectory() as folder:
+            events = Path(folder) / "events.jsonl"
+            executor = RobotSkillExecutor(adapter, events, cancel_requested=self.api.action_cancel_requested)
+            self.assertTrue(self.api.run_one(executor.execute_step))
+            final_event = json.loads(events.read_text().splitlines()[-1])
+        self.assertEqual(phases, ["extend", "hold", "closed"])
+        self.assertEqual(final_event["event"], "SKILL_CANCELLED")
+        self.assertEqual(final_event["intermediate_states"][-1]["base_command"], [0., 0.])
+        row = self.api._get_action(uid)
+        self.assertEqual((row["status"], row["error"], row["result"]["steps"]), ("cancelled", None, 2))
+        self.assertEqual(self.http("POST", path), (200, row))
+        self.api._submit({"skill": "release"})
+        self.assertFalse(self.api.action_cancel_requested())
 
     def test_idle_reads_do_not_execute_and_one_post_runs_only_on_main_thread(self):
         self.assertEqual(self.http("GET", "/health")[0], 200)

@@ -51,11 +51,101 @@ class TaskRecordTests(unittest.TestCase):
         self.assertEqual(submission["created_at"], tasks.get(uid)["created_at"])
         self.assertFalse((self.root / uid / "result.json").exists())
         finished.set()
-        tasks.worker.join(6)
+        # The snapshot is published after all 260 event transactions finish.
+        tasks.worker.join()
         actual = self.read(uid, "result.json")
         self.assertEqual(actual, tasks.get(uid))
         self.assertEqual(actual["answer"], "结果 [redacted]")
         self.assertEqual([s["step"] for s in actual["steps"]], list(range(260)))
+
+    def test_base_adjustments_keep_signed_arguments_in_task_steps(self):
+        def run(config, robot, instruction, emit):
+            emit({"event": "tool_call", "tool": "move_base", "arguments": {"distance_m": -.10}})
+            emit({"event": "tool_call", "tool": "rotate_base", "arguments": {"angle_deg": 10}})
+            return {"status": "succeeded", "answer": "done"}
+
+        tasks = self.open(run)
+        uid = tasks.submit("adjust base")["id"]
+        tasks.worker.join(6)
+        self.assertEqual([s["arguments"] for s in tasks.get(uid)["steps"]],
+                         [{"distance_m": -.10}, {"angle_deg": 10}])
+
+    def test_cancel_running_is_idempotent_and_holds_slot_until_worker_stops(self):
+        entered, release = threading.Event(), threading.Event()
+        class Robot:
+            def set_cancel_event(self, event):
+                self.cancel = event
+
+        def run(cfg, robot, instruction, emit):
+            if instruction == "first":
+                entered.set()
+                release.wait(10)
+                self.assertTrue(robot.cancel.is_set())
+            else:
+                self.assertFalse(robot.cancel.is_set())
+            return {"status": "succeeded", "answer": "answer"}
+
+        tasks = self.open(run, lambda _: Robot())
+        self.addCleanup(release.set)
+        uid = tasks.submit("first")["id"]
+        self.assertTrue(entered.wait(5))
+        first = tasks.cancel(uid)
+        self.assertEqual(first["status"], "cancelling")
+        self.assertEqual(first, tasks.cancel(uid))
+        self.assertEqual(tasks.health()["active_task_id"], uid)
+        with self.assertRaises(Problem) as busy:
+            tasks.submit("busy")
+        self.assertEqual(busy.exception.code, 409)
+        release.set()
+        tasks.worker.join()
+        result = tasks.get(uid)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertIsNotNone(result["ended_at"])
+        self.assertEqual(tasks.cancel(uid), result)
+        self.assertEqual(result, self.read(uid, "result.json"))
+        self.assertEqual([s["event"] for s in result["steps"]], ["cancel_requested"])
+        next_uid = tasks.submit("second")["id"]
+        tasks.cancel(uid)
+        tasks.worker.join()
+        self.assertEqual(tasks.get(next_uid)["status"], "succeeded")
+        with self.assertRaises(Problem) as done:
+            tasks.cancel(next_uid)
+        self.assertEqual(done.exception.code, 409)
+        with self.assertRaises(Problem) as unknown:
+            tasks.cancel("0" * 32)
+        self.assertEqual(unknown.exception.code, 404)
+
+    def test_cancel_queued_never_starts_runner(self):
+        tasks = self.open(lambda *_: self.fail("cancelled task ran"))
+        thread_start = threading.Thread.start
+        with patch.object(threading.Thread, "start"):
+            uid = tasks.submit("queued")["id"]
+        try:
+            self.assertEqual(tasks.cancel(uid)["status"], "cancelling")
+        finally:
+            thread_start(tasks.worker)
+        tasks.worker.join()
+        result = tasks.get(uid)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertIsNone(result["started_at"])
+
+    def test_uncertain_action_after_cancel_remains_incomplete(self):
+        entered, finish = threading.Event(), threading.Event()
+        def run(*_):
+            entered.set()
+            finish.wait(10)
+            return {"status": "incomplete", "error": "unknown_action_result"}
+
+        tasks = self.open(run)
+        self.addCleanup(finish.set)
+        uid = tasks.submit("move")["id"]
+        self.assertTrue(entered.wait(5))
+        self.assertEqual(tasks.cancel(uid)["status"], "cancelling")
+        finish.set()
+        tasks.worker.join()
+        result = tasks.get(uid)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["error"], "unknown_action_result")
 
     def test_restart_backfills_and_handles_interrupted_tasks_without_replaying(self):
         def no_replay(*_):
@@ -63,21 +153,23 @@ class TaskRecordTests(unittest.TestCase):
 
         self.open(no_replay)
         self.close()
-        done, active = "a"*32, "b"*32
+        done, active, cancelling = "a"*32, "b"*32, "c"*32
         with closing(sqlite3.connect(self.root / "tasks.sqlite3")) as db, db:
-            for uid, status in [(done, "succeeded"), (active, "running")]:
+            for uid, status in [(done, "succeeded"), (active, "running"), (cancelling, "cancelling")]:
                 db.execute("INSERT INTO tasks(id,task,status,created_at) VALUES(?,?,?,?)",
                            (uid, "历史任务", status, "old"))
         (self.root / active).mkdir()
         (self.root / active / "result.json").write_text('{"status":"running"}')
         self.open(no_replay)
-        for uid in (done, active):
+        for uid in (done, active, cancelling):
             self.assertEqual(self.read(uid, "result.json"), self.tasks.get(uid))
             self.assertEqual(self.read(uid, "task.json")["task"], "历史任务")
             self.assertIsNone(self.read(uid, "result.json")["message_log"])
             self.assertFalse((self.root / uid / "images").exists())
         self.assertEqual(self.tasks.get(active)["status"], "incomplete")
         self.assertIsNotNone(self.tasks.get(active)["error"])
+        self.assertEqual(self.tasks.get(cancelling)["status"], "incomplete")
+        self.assertFalse(self.tasks.health()["busy"])
         self.close()
         survivor = self.root / done / "result.json"
         stamp = survivor.stat().st_mtime_ns

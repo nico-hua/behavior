@@ -7,6 +7,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -75,6 +76,30 @@ class UnifiedHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("POST","/tasks",b'{"task":"test"}',{"Content-Type":"application/json"})[0],503)
         self.assertTrue(self.request("GET","/health")[1]["ready"])
 
+    def test_cancel_running_task_by_id_on_public_port(self):
+        code, task, location = self.request("POST", "/tasks", b'{"task":"look"}',
+                                            {"Content-Type": "application/json"})
+        self.assertEqual(code, 202)
+        self.assertTrue(self.called.wait(2))
+        cancel = location + "/cancel"
+        self.assertEqual(self.request("POST", "/tasks/" + "0"*32 + "/cancel")[0], 404)
+        self.assertEqual(self.request("GET", cancel)[0], 404)
+        self.assertEqual(self.request("POST", cancel, headers={"Origin": "https://elsewhere.example"})[0], 403)
+        self.assertEqual(self.request("POST", cancel, b'{"id":"other"}',
+                                      {"Content-Type": "application/json"})[0], 400)
+        code, row, link = self.request("POST", cancel)
+        self.assertEqual((code, row["status"], row["id"], link), (202, "cancelling", task["id"], location))
+        self.assertEqual(self.request("GET", location)[1]["status"], "cancelling")
+        self.release.set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            row = self.request("GET", location)[1]
+            if row["status"] == "cancelled":
+                break
+            time.sleep(.02)
+        self.assertEqual(row["status"], "cancelled")
+        self.assertEqual(self.request("POST", cancel)[:2], (200, row))
+
     def test_never_forwards_nonlocal_host_or_invalid_body_framing(self):
         self.assertEqual(self.request("POST","/tasks",b"{}",{"Content-Type":"application/json","Host":"elsewhere"})[0],403)
         self.assertEqual(self.request("POST","/tasks",b"{}",{"Content-Type":"text/plain"})[0],415)
@@ -96,7 +121,8 @@ class PublicGatewayTests(unittest.TestCase):
             response = conn.getresponse()
             self.assertEqual(response.status,200)
             routes=json.load(response)["paths"]
-        for path,method in (("/tasks","post"),("/tasks/{task_id}","get"),("/agent/health","get"),
+        for path,method in (("/tasks","post"),("/tasks/{task_id}","get"),("/tasks/{task_id}/cancel","post"),
+                            ("/agent/health","get"),("/actions/{action_id}/cancel","post"),
                             ("/health","get"),("/status","get"),("/actions","post"),
                             ("/actions/{action_id}","get"),("/reset","post"),("/scene/objects","get"),
                             ("/robot/pose","get"),("/cameras/head","get"),("/cameras/wrist","get")):

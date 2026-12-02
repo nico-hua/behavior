@@ -2,7 +2,7 @@
 import math
 
 
-INITIAL_TABLES = {"can": "blue_table", "red_cube": "blue_table", "water_bottle": "brown_table"}
+INITIAL_TABLES = {"can": "blue_table", "water_bottle": "brown_table"}
 FIXTURE_NAMES = ("blue_table", "trash_bin", "brown_table")
 
 
