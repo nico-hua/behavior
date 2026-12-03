@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 
 from robot.base_motion import BASE_MOTIONS, base_motion_properties
+from robot.props import NAVIGATION_STATIONS
 from api.agent_socket import MAX_TASK_BODY, TASK_PATH, request_agent
 from api.robot import _ACTION_PATH, _MAX_BODY, _Problem, _request, _unique_fields
 
@@ -159,8 +160,13 @@ def create_app(api):
     @app.post("/actions", tags=["Robot"], status_code=202,
               openapi_extra=_json_input({"type": "object", "required": ["skill"],
                   "properties": {"skill": {"type": "string", "enum": [
-                      "look", "navigate", *BASE_MOTIONS, "pick", "place_on", "place_in", "release"]},
+                      "look", "look_at_gripper", "navigate", *BASE_MOTIONS, "pick", "place_on", "place_in", "release"]},
                       **base_motion_properties("move_base"), **base_motion_properties("rotate_base")},
+                  "if": {"properties": {"skill": {"const": "navigate"}}},
+                  "then": {"required": ["target"], "properties": {
+                      "target": {"type": "string", "enum": list(NAVIGATION_STATIONS)}}},
+                  "else": {"if": {"properties": {"skill": {"const": "look_at_gripper"}}},
+                           "then": {"maxProperties": 1}},
                   "example": {"skill": "look", "pan_deg": 0, "tilt_deg": -30}}))
     async def submit_action(request: Request):
         obj = _parse(await _read_body(request, _MAX_BODY))

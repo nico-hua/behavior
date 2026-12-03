@@ -9,7 +9,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 
 _CAMERAS = ("head", "wrist")
-_SKILLS = {"look", "navigate", "move_base", "rotate_base", "pick", "place_on", "place_in", "release"}
+_SKILLS = {"look", "look_at_gripper", "navigate", "move_base", "rotate_base", "pick", "place_on", "place_in", "release"}
 _ACTION_ID = re.compile(r"[a-f0-9]{32}")
 _VECTOR = re.compile(r"\[\s*-?\d[^\[\]]*\]")
 _CONNECTION_ERRORS = (OSError, URLError, HTTPException)

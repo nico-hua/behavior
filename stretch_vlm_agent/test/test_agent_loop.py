@@ -312,7 +312,7 @@ class LoopTests(unittest.TestCase):
             self.assertEqual(auth,"Bearer secret")
             self.assertCountEqual(
                 [entry["function"]["name"] for entry in data["tools"]],
-                ["observe", "get_robot_pose", "look", "navigate", "move_base", "rotate_base",
+                ["observe", "get_robot_pose", "look", "look_at_gripper", "navigate", "move_base", "rotate_base",
                  "pick", "place_on", "place_in", "release"],
             )
             self.assertEqual(sum(x["type"]=="image_url" for x in data["messages"][-1]["content"]),2)

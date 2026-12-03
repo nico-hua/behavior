@@ -1,9 +1,9 @@
 """Static model tools and argument validation for the Stretch workstation."""
 import json
 import math
-import sys
 
 from robot.base_motion import BASE_MOTIONS, base_motion_properties, base_motion_target
+from robot.props import NAVIGATION_STATIONS, TABLE_ALIASES
 
 
 def _tool(name, description, properties=None, required=(), **constraints):
@@ -30,16 +30,12 @@ def _object_id(description, *names):
 GRASPABLE = _object_id("要抓取或已经握持的物体 ID。", "can", "water_bottle")
 SURFACE = _object_id("承接物体的桌面 ID。", "blue_table", "brown_table")
 CONTAINER = _object_id("接收物体的容器 ID。", "trash_bin")
-NAV_STATION = _object_id(
-    "底盘要接近的物体或工位 ID。",
-    *GRASPABLE["enum"], *SURFACE["enum"], *CONTAINER["enum"],
-)
-_TABLE_ALIASES = {"source_table": "blue_table", "target_table": "brown_table"}
+NAV_STATION = _object_id("底盘要接近的桌子或垃圾桶 ID。", *NAVIGATION_STATIONS)
 
 TOOLS = [
     _tool(
         "look",
-        "调整头部云台以搜索目标或改变观察角度。选一个或两个轴，相对于头部零位给出绝对角度。"
+        "在 look_at_gripper 建立基准后，用于查看已选定的方向。根据上一帧 HEAD 指定一个或两个轴的绝对角度。"
         "省略的轴保持原目标。主要改变 HEAD 视野，机器人底盘保持原位。动作后会自动取得新观测。",
         {
             "pan_deg": {
@@ -54,21 +50,15 @@ TOOLS = [
         minProperties=1,
     ),
     _tool(
+        "look_at_gripper",
+        "从头部相机观察腕部夹爪。主动观察时先调用一次，以两个指尖和周围工作区建立方位基准。"
+        "使用空参数 {}。到达新工位后重新建立基准，按需再用 look 微调头部。抓取对齐仍以 WRIST 画面为准。",
+    ),
+    _tool(
         "navigate",
-        "移动底盘到指定物体的接近位置或明确给出的世界坐标。可用于靠近抓取对象、桌面或容器。"
-        "到达后利用自动返回的新画面判断机械臂与物体的相对位置。",
-        {
-            "target": {
-                "description": "传入工位 ID 或坐标数组。",
-                "anyOf": [
-                    NAV_STATION,
-                    {
-                        "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 3,
-                        "description": "世界坐标 [x, y] 或 [x, y, yaw]。x、y 用米；可选的 yaw 是绕世界 Z 轴的航向角，用弧度。",
-                    },
-                ],
-            },
-        },
+        "将底盘导航到蓝桌、棕桌或垃圾桶旁。已知待操作物品的工位且尚未到位时，先传入该工位 ID。"
+        "停车后调用 look_at_gripper 建立观察基准。取物时用最新 WRIST 确认对齐，再将物品 ID 传给 pick。",
+        {"target": NAV_STATION},
         ("target",),
     ),
     _tool(
@@ -85,8 +75,9 @@ TOOLS = [
     ),
     _tool(
         "pick",
-        "用夹爪抓取指定物体。先接近目标并辨认其位置，夹爪需要空闲。"
-        "技能会对齐夹爪、闭合、抬起并回收机械臂；工具反馈包含抓取控制器结果。",
+        "抓取指定物体。夹爪空闲，且可夹部位在最新 WRIST 画面中清晰、基本居中、进路通畅时调用。"
+        "目标偏离中央时先用 move_base 或 rotate_base 微调一步，再看新的 WRIST 画面。"
+        "成功时抬起物品并收臂。确认抓空时会尝试收臂并张开空爪，再根据失败反馈和新的腕部画面决定是否重试。",
         {"target": GRASPABLE}, ("target",),
     ),
     _tool(
@@ -114,7 +105,7 @@ TOOLS = [
     _tool(
         "get_robot_pose",
         "读取底盘在世界坐标系中的位置 [x, y, z]（米）、四元数 [x, y, z, w] 及航向 yaw_rad（弧度）。"
-        "适合回答机器人自身的位置或朝向，也可用于理解用户指定的坐标导航任务。",
+        "适合回答机器人自身的位置或朝向，也可用于核对底盘微调后的位姿。",
     ),
 ]
 SCHEMAS = {t["function"]["name"]: t["function"]["parameters"] for t in TOOLS}
@@ -147,17 +138,8 @@ def parse_tool_call(call):
 
     for key, value in args.items():
         rule = properties[key]
-        if name == "navigate":
-            if isinstance(value, list):
-                if len(value) not in (2, 3) or any(
-                    type(n) not in (int, float) or not -sys.float_info.max <= n <= sys.float_info.max
-                    for n in value
-                ):
-                    raise ValueError("导航坐标需要两个或三个有限数值")
-                continue
-            rule = NAV_STATION
         choices = rule["enum"]
-        obj = _TABLE_ALIASES.get(value, value) if isinstance(value, str) else None
+        obj = TABLE_ALIASES.get(value, value) if isinstance(value, str) else None
         if obj not in choices:
             raise ValueError(f"{name} 的 {key} 可选 ID 为 {', '.join(choices)}")
         args[key] = obj

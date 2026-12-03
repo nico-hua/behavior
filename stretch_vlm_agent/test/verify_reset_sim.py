@@ -105,7 +105,7 @@ def main():
         for name, xyz in fixture_positions().items():
             assert math.dist(xyz, baseline["fixture_positions"][name]) > .09, name
         verify_case("fallen_robot_ground_can_and_displaced_fixtures")
-        for action in ({"skill":"navigate","target":"can"}, {"skill":"pick","target":"can"}):
+        for action in ({"skill":"navigate","target":"blue_table"}, {"skill":"pick","target":"can"}):
             row = post_and_run("/actions", action)
             assert row["status"]=="succeeded", (action,row)
         assert measure()["holding_can"]

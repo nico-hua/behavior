@@ -161,13 +161,15 @@ class RobotClientTests(unittest.TestCase):
                 return ok({"id": ID, "status": "succeeded", "ended_at": NOW,
                            "result": {"steps": 11, "api_result": {"pan_deg": 25, "tilt_deg": 5}}})
             raise AssertionError(path)
-        with service(reply) as (client, calls, posted):
-            result = client.run_tool("look", {"pan_deg": 25})
-            self.assertEqual(result["status"], "succeeded")
-            self.assertEqual(result["action_id"], ID)
-            self.assertEqual(result["ended_at"], NOW)
-            self.assertEqual(posted, [{"skill": "look", "pan_deg": 25}])
-            self.assertEqual(calls["/actions/" + ID], 2)
+        for skill, args in (("look", {"pan_deg": 25}), ("look_at_gripper", {})):
+            with self.subTest(skill=skill), service(reply) as (client, calls, posted):
+                result = client.run_tool(skill, args)
+                self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(result["action_id"], ID)
+                self.assertEqual(result["ended_at"], NOW)
+                self.assertEqual(result["feedback"], {"pan_deg": 25, "tilt_deg": 5})
+                self.assertEqual(posted, [{"skill": skill, **args}])
+                self.assertEqual(calls["/actions/" + ID], 2)
 
     def test_uncertain_submit_or_poll_does_not_retry_motion(self):
         for acknowledged in (False, True):

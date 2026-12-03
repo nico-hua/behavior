@@ -25,7 +25,7 @@ flowchart LR
 
 | 目录 | 开发时从哪里入手 |
 |---|---|
-| `agent/` | `prompt.py` 从 `prompts/system.md` 加载 Markdown 系统提示，包含机器人身份、双摄观察规则和可导航目标及各目标的操作角色。`tools.py` 定义模型可选工具及参数校验，`robot_client.py` 实现动作提交、轮询和双摄采样，`loop.py` 组织对话、工具调用与终止判断。 |
+| `agent/` | `prompt.py` 从 `prompts/system.md` 加载 Markdown 系统提示，包含机器人身份、双摄观察规则、蓝桌／棕桌／垃圾桶三个导航工位，以及易拉罐和水瓶的抓放用途。`tools.py` 定义模型可选工具及参数校验，`robot_client.py` 实现动作提交、轮询和双摄采样，`loop.py` 组织对话、工具调用与终止判断。 |
 | `api/` | `app.py` 定义公共路由，`robot.py` 管理机器人快照和待执行操作，`agent_socket.py` 与 `tasks.py` 负责跨进程转交及处理任务请求。 |
 | `robot/` | `scene.json` 配置场景和初始摆位，`serve.py` 驱动仿真循环，`executor.py` 与 `adapter.py` 实现技能，`reset_scene.py` 恢复启动快照。 |
 | `test/`、`tools/` | 回归测试集中在 `test/`。`tools/record_trial.py` 提交并录制一次自然语言任务。 |
@@ -34,7 +34,7 @@ flowchart LR
 
 1. **受理。** 客户端提交 `POST /tasks`。Agent 登记任务、建立独立目录并启动工作线程。返回的 HTTP 202 含任务 ID；客户端可以立即用 `GET /tasks/{task_id}` 查看进度。Agent 同时只执行一个任务，占用期间再次提交会得到 HTTP 409。
 2. **首次观察。** Agent 将系统提示写为 `system` 消息，将用户指令写为 `user` 消息，再追加一条含传感器反馈的多模态 `user` 消息。头部图面向工作区，腕部图面向夹爪附近。每张图前分别标有 `HEAD` 或 `WRIST`、采样编号和采集时间。
-3. **一次决策。** Agent 把消息和工具定义发给模型。模型可选 `look`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release` 八个动作，也可用 `observe` 获取新观测、用 `get_robot_pose` 查询底盘位姿。每轮最多执行一个工具；如果模型在一轮返回多个调用，Agent 将错误反馈给模型，让它重新选择。
+3. **一次决策。** Agent 把消息和工具定义发给模型。模型可选 `look`、`look_at_gripper`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release` 九个动作，也可用 `observe` 获取新观测、用 `get_robot_pose` 查询底盘位姿。每轮最多执行一个工具；如果模型在一轮返回多个调用，Agent 将错误反馈给模型，让它重新选择。
 4. **执行与再观察。** 动作经 `POST /actions` 获得动作 ID，Agent 用该 ID 查询动作终态，将工具结果作为 `tool` 消息返回，并用 `tool_call_id` 对应模型发起的调用。随后采集新图，继续下一轮。只要求观察的任务可以看到首帧后直接作答。
 5. **结束。** 模型自行决定何时停止调用工具，直接用自然语言答复用户。模型这轮未发起工具调用且返回非空文本时，Agent 将答复写入 `answer`，并以 `succeeded` 结束本次运行。任务归档中的消息、图片、动作 ID 和物理检查记录可供独立核验实际结果。
 

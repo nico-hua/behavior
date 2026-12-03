@@ -1,6 +1,6 @@
 # 修改 Stretch 场景
 
-所有路径均相对于服务器上的 `/home/yousatech/behavior/stretch_vlm_agent`。当前启动布局为蓝桌上一个易拉罐（`can`），棕桌上一瓶水（`water_bottle`），另有固定的 `trash_bin`。五个对象均可按 ID 导航。两件桌上物品都能抓取和放置。下表按你想改变的行为列出修改入口。
+所有路径均相对于服务器上的 `/home/yousatech/behavior/stretch_vlm_agent`。当前启动布局为蓝桌上一个易拉罐（`can`），棕桌上一瓶水（`water_bottle`），另有固定的 `trash_bin`。导航工位只有蓝桌、棕桌和垃圾桶。两件桌上物品都能抓取和放置。下表按你想改变的行为列出修改入口。
 
 ## 按变更类型查文件
 
@@ -10,15 +10,15 @@
 | 改变一个可抓物的起始支撑桌 | `robot/scene.json` 的位姿和 `robot/props.py` 的 `INITIAL_TABLES` | 若移动的是原罐子，复核下文中的蓝桌、棕桌兼容检查。若桌名变化，还需同步固定设施、工具、旧名称映射和文档。 |
 | 增加一个只供相机观察的物体 | `robot/scene.json` | 它加载后会出现在 `GET /scene/objects` 的非机器人清单中，`skill_target` 为 `false`。需要颜色或友好类别时补充观测映射。把有碰撞体的装饰放在操作区时，还要检查放置避让和导航。 |
 | 增加一个桌上可抓物 | `robot/scene.json`、`robot/props.py` 中的 `INITIAL_TABLES`、`agent/tools.py` 中的 `GRASPABLE`、`agent/prompts/system.md` | 选择现有支撑桌时，适配器注册、重置测量和逐物品日志会使用映射中的新 ID。若要公开颜色标签，更新观测映射；若需要新抓法，修改 `robot/adapter.py`。补上对应测试和用例文档。 |
-| 增加一张可放置的桌，或一个可投放的容器 | `robot/scene.json`、`robot/props.py` 中的 `FIXTURE_NAMES`、`agent/tools.py` 中的 `SURFACE` 或 `CONTAINER`、`agent/prompts/system.md` | 新台面需要出现在逐物品支撑日志时，检查 `robot/serve.py` 的桌清单来源。新容器需要独立记录“已放入”时扩展该文件的容器测量。目标的接近方向、开口或表面几何变化时复核适配器。 |
-| 改名、删除技能目标或更换整个房间 | 按上表的对象角色移除或替换相应配置、注册和模型工具 ID | 全文搜索旧 ID，检查重置断言、轨迹兼容字段、导航工位、相机视角、`robot/serve.py` 的场景名、测试与文档。若保留旧桌名作为输入，修改 `robot/adapter.py` 与 `agent/tools.py` 中的别名映射。 |
+| 增加一张可放置的桌，或一个可投放的容器 | `robot/scene.json`、`robot/props.py` 中的固定设施清单（导航工位由 `NAVIGATION_STATIONS` 注册）、`agent/tools.py` 中的 `SURFACE` 或 `CONTAINER`、`agent/prompts/system.md` | 新台面需要出现在逐物品支撑日志时，检查 `robot/serve.py` 的桌清单来源。新容器需要独立记录“已放入”时扩展该文件的容器测量。目标的接近方向、开口或表面几何变化时复核适配器。 |
+| 改名、删除技能目标或更换整个房间 | 按上表的对象角色移除或替换相应配置、注册和模型工具 ID | 全文搜索旧 ID，检查重置断言、轨迹兼容字段、导航工位、相机视角、`robot/serve.py` 的场景名、测试与文档。如果保留旧桌名作为输入，在 `robot/props.py` 的 `TABLE_ALIASES` 中维护对应关系。 |
 
 ### 模型、摆位与机器人技能
 
 - `robot/scene.json` 中的 `name` 是场景 ID。两张桌子是 `PrimitiveObject`，可用 `scale` 调整尺寸、用 `rgba` 设置颜色。水瓶是 `DatasetObject`，由 `category` 和 `model` 选择服务器上的模型。用米设置位置及尺寸。对数据集模型，用启动后的实际包围盒核对底面和桌面高度。
 - `robot/adapter.py` 的 `navigate` 为已有工位选取北侧接近点。当前场景配置中 `trav_map_with_objects` 为 `false`。挪桌或增加大件家具后，要实际走通路线并确认机械臂能从停车点伸到目标。
 - `pick` 对准物体包围盒的水平中心。对低矮物体，`robot/props.py` 的 `grasp_height` 会抬高侧向接近的位置，给腕部和桌沿留出间隙。换成高瘦瓶、带把手的杯或不规则物品时，应验证夹爪能接触正确部位，抬起、收臂后物品仍在夹爪中。`place_on` 通过 `robot/props.py` 的 `table_drop_point`，沿当前伸缩方向寻找桌面内的空位；已注册的其他桌上物品参与避让。若要把装饰品也作为障碍物，需扩展适配器传给该函数的包围盒清单。`place_in` 要求容器模型带 `fillable` 或 `openfillable` 元链接，且实际开口容得下持有物。
-- `agent/tools.py` 的 `NAV_STATION` 汇总可抓物、台面和容器三组枚举。`agent/prompts/system.md` 提供 ID 和用途，当前摆放由模型通过 HEAD、WRIST 观察。沿用 `navigate`、`pick`、`place_on`、`place_in` 的现有请求结构时，HTTP 路由可以复用。
+- 调整导航范围时要更新 `robot/props.py` 中的 `NAVIGATION_STATIONS`，并核对 HTTP 和 Agent 的 `navigate.target` 枚举。桌上新增可抓物时，更新抓取参数即可。`agent/prompts/system.md` 提供 ID 和用途，当前摆放由模型通过 HEAD、WRIST 观察。沿用 `navigate`、`pick`、`place_on`、`place_in` 的现有请求结构时，HTTP 路由可以复用。
 
 ### 观测、快照与兼容字段
 

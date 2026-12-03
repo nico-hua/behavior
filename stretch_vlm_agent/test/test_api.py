@@ -201,9 +201,8 @@ class APITests(unittest.TestCase):
     def test_all_supported_actions_pass_only_validated_requests_to_the_worker(self):
         self.ready()
         requests = [
-            {"skill": "navigate", "target": "source_table"},
-            {"skill": "navigate", "target": [-0.5, 1, 0]},
-            {"skill": "pick", "target": "can"},
+            *({"skill": "navigate", "target": station} for station in ("blue_table", "brown_table", "trash_bin")),
+            *({"skill": "pick", "target": prop} for prop in ("can", "water_bottle")),
             {"skill": "place_on", "object": "can", "target": "table"},
             {"skill": "place_in", "object": "can", "target": "bin"},
             {"skill": "release"},
@@ -217,6 +216,27 @@ class APITests(unittest.TestCase):
                     return {"status": "SKILL_SUCCEEDED"}
                 self.assertTrue(self.api.run_one(execute))
                 self.assertEqual(seen, [request])
+
+    def test_navigation_accepts_only_stations_and_normalizes_legacy_table_names(self):
+        from robot.executor import parse_skill_step
+
+        self.ready()
+        for target in ("can", "water_bottle", "door", [0, 1], [0, 1, 0], None, {}):
+            with self.subTest(target=target):
+                command = {"skill": "navigate", "target": target}
+                code, response = self.http("POST", "/actions", command)
+                self.assertEqual(code, 400)
+                self.assertIn("blue_table", response["error"])
+                with self.assertRaises(ValueError):
+                    parse_skill_step(command)
+        self.assertFalse(self.api.run_one(lambda _: self.fail("Invalid navigation reached worker")))
+        for alias, station in (("source_table", "blue_table"), ("target_table", "brown_table")):
+            command = {"skill": "navigate", "target": alias}
+            code, row = self.http("POST", "/actions", command)
+            self.assertEqual(code, 202)
+            self.assertEqual(row["request"]["target"], station)
+            self.assertEqual(parse_skill_step(command), ("navigate", station, None))
+            self.assertTrue(self.api.run_one(lambda _: {"status": "SKILL_SUCCEEDED"}))
 
     def test_rejects_sequences_unknown_actions_paths_and_malformed_payloads(self):
         self.ready()

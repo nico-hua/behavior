@@ -3,7 +3,18 @@ import math
 
 
 INITIAL_TABLES = {"can": "blue_table", "water_bottle": "brown_table"}
-FIXTURE_NAMES = ("blue_table", "trash_bin", "brown_table")
+NAVIGATION_STATIONS = ("blue_table", "brown_table", "trash_bin")
+FIXTURE_NAMES = NAVIGATION_STATIONS
+TABLE_ALIASES = {"source_table": "blue_table", "target_table": "brown_table"}
+
+
+def navigation_station(target):
+    """Resolve the navigation goal before allocating or executing a robot action."""
+    if isinstance(target, str):
+        station = TABLE_ALIASES.get(target, target)
+        if station in NAVIGATION_STATIONS:
+            return station
+    raise ValueError("navigate.target must be one of " + ", ".join(NAVIGATION_STATIONS))
 
 
 def read_prop_relations(obj, tables, trash_bin):

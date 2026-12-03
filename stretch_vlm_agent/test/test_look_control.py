@@ -20,6 +20,7 @@ class LookControlTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(module)
+        self.module = module
         self.pos = torch.zeros(14)
         self.vel = torch.zeros(14)
         self.camera = torch.tensor([8, 9])
@@ -31,8 +32,8 @@ class LookControlTests(unittest.TestCase):
         env = SimpleNamespace(robots=[robot], scene=SimpleNamespace(object_registry=lambda kind, name: name))
         self.adapter = module.StretchAdapter(env)
 
-    def perform(self, request):
-        actions = self.adapter.actions("look", target=request)
+    def perform(self, request, skill="look"):
+        actions = self.adapter.actions(skill, target=request)
         for _ in range(600):
             try:
                 action = next(actions)
@@ -55,6 +56,13 @@ class LookControlTests(unittest.TestCase):
         self.assertAlmostEqual(partial["tilt_deg"], 15., places=3)
         idle = self.adapter.command()
         torch.testing.assert_close(idle[self.control["camera"]], torch.deg2rad(torch.tensor([-37., 15.])))
+
+    def test_gripper_view_sets_both_axes_after_a_look_elsewhere(self):
+        self.perform({"pan_deg": 40., "tilt_deg": 15.})
+        result = self.perform(None, skill="look_at_gripper")
+        for axis, expected in self.module.GRIPPER_VIEW_DEG.items():
+            self.assertAlmostEqual(result[axis], expected, places=3)
+            self.assertAlmostEqual(result["target_" + axis], expected, places=3)
 
     def test_stuck_axis_times_out_and_holds_measured_pose(self):
         with self.assertRaises(TimeoutError):

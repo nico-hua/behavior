@@ -7,10 +7,13 @@ import torch
 import omnigibson as og
 from omnigibson.controllers.controller_base import IsGraspingState
 
-from robot.props import FIXTURE_NAMES, INITIAL_TABLES, grasp_height, table_drop_point
+from robot.props import (
+    FIXTURE_NAMES, INITIAL_TABLES, TABLE_ALIASES, grasp_height, navigation_station, table_drop_point,
+)
 
 
-_TABLE_ALIASES = {"source_table": "blue_table", "target_table": "brown_table"}
+# Absolute head angles calibrated on the Rs_int Stretch with the arm retracted.
+GRIPPER_VIEW_DEG = {"pan_deg": -90., "tilt_deg": -65.}
 
 
 def xyz(tensor):
@@ -72,7 +75,7 @@ class StretchAdapter:
 
     def resolve(self, name):
         if isinstance(name, str):
-            name = _TABLE_ALIASES.get(name, name)
+            name = TABLE_ALIASES.get(name, name)
         if not isinstance(name, str) or name not in self.objects:
             raise ValueError(f"Unknown object {name!r}; configured objects: {list(self.objects)}")
         return self.objects[name]
@@ -256,19 +259,15 @@ class StretchAdapter:
             self.base_cmd = (0., 0.)
 
     def navigate(self, target):
+        obj = self.resolve(navigation_station(target))
         self.phase_at("plan_path")
         pos, yaw = self.base_pose()
-        if isinstance(target, (list, tuple)) and len(target) in (2, 3):
-            dest = np.asarray(target[:2], dtype=float)
-            target_yaw = float(target[2]) if len(target) == 3 else yaw
-        else:
-            obj = self.resolve(target)
-            object_xy = xyz(obj.aabb_center)[:2]
-            # All fixture stations have a clear north-side approach facing +X.
-            forward = np.array([math.cos(yaw), math.sin(yaw)])
-            wrist_x = float((self.pinch()[:2] - pos[:2]) @ forward)
-            dest = object_xy + np.array([-wrist_x, .62])
-            target_yaw = 0.
+        object_xy = xyz(obj.aabb_center)[:2]
+        # All fixture stations have a clear north-side approach facing +X.
+        forward = np.array([math.cos(yaw), math.sin(yaw)])
+        wrist_x = float((self.pinch()[:2] - pos[:2]) @ forward)
+        dest = object_xy + np.array([-wrist_x, .62])
+        target_yaw = 0.
         self.nav_goal = dest.tolist()
         start = torch.tensor(pos[:2], dtype=torch.float32)
         end = torch.tensor(dest, dtype=torch.float32)
@@ -306,6 +305,29 @@ class StretchAdapter:
             yield self.command()
         raise RuntimeError(f"Telescopic target out of reach or obstructed: target={target.tolist()} measured={point().tolist()} joints={self.q.tolist()}")
 
+    def _withdraw_empty_gripper(self):
+        self.phase_at("clear_after_missed_pick")
+        point = self.pinch().copy()
+        lift = float(self.robot.get_joint_positions()[self.arm_idx][0])
+        point[2] += min(.08, max(0., 1.07 - lift))
+        yield from self.move_tip(self.pinch, point, steps=55)
+
+        self.phase_at("retract_after_missed_pick")
+        for _ in range(90):
+            if self.robot.is_grasping(self.arm) != IsGraspingState.FALSE:
+                raise RuntimeError("Gripper no longer confirmed empty")
+            stages = self.robot.get_joint_positions()[self.arm_idx][1:5]
+            if float(stages.abs().max()) <= .002:
+                self.q[1:5] = 0.
+                break
+            self.q[1:5] = (stages - .006).clamp_min(0.)
+            yield self.command()
+        else:
+            raise RuntimeError("Telescoping joints did not reach the retracted position")
+
+        self.phase_at("open_after_missed_pick")
+        yield from self.release(phase=False)
+
     def pick(self, name):
         obj = self.resolve(name)
         if self.holding():
@@ -329,7 +351,16 @@ class StretchAdapter:
                 break
         if not self.holding(obj):
             fingers = [xyz(x.get_position_orientation()[0]).tolist() for x in self.robot.finger_links[self.arm]]
-            raise RuntimeError(f"No grasp on {name}: pinch={self.pinch().tolist()} object={xyz(obj.aabb_center).tolist()} finger_pivots={fingers}")
+            miss = f"No grasp on {name}: pinch={self.pinch().tolist()} object={xyz(obj.aabb_center).tolist()} finger_pivots={fingers}"
+            if self.robot.is_grasping(self.arm) != IsGraspingState.FALSE:
+                raise RuntimeError(f"{miss}; gripper not confirmed empty, keeping its grasp")
+            try:
+                yield from self._withdraw_empty_gripper()
+            except RuntimeError as exc:
+                # Idle ticks reuse q. Hold the measured pose if withdrawal is obstructed.
+                self.q = self.robot.get_joint_positions()[self.arm_idx].clone()
+                raise RuntimeError(f"{miss}; empty-gripper withdrawal failed: {exc}") from exc
+            raise RuntimeError(f"{miss}; empty gripper retracted and opened")
         self.phase_at("lift")
         target = self.pinch().copy()
         target[2] += .19
@@ -393,6 +424,8 @@ class StretchAdapter:
         self.nav_goal = None
         if skill == "look":
             return (yield from self.look(target))
+        if skill == "look_at_gripper":
+            return (yield from self.look(GRIPPER_VIEW_DEG))
         if skill in ("move_base", "rotate_base"):
             return (yield from self.adjust_base(**target))
         if skill == "navigate":

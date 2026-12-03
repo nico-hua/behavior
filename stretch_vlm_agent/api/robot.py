@@ -5,7 +5,6 @@ import os
 import socket
 import time
 import json
-import math
 import re
 import threading
 import uuid
@@ -15,6 +14,7 @@ from datetime import datetime, timezone
 from api.agent_socket import AGENT_SOCKET
 from robot.base_motion import BASE_MOTIONS, base_motion_target
 from robot.executor import look_target
+from robot.props import navigation_station
 
 
 _CAMERA_PATHS = {"/cameras/head": "head", "/cameras/wrist": "wrist"}
@@ -58,20 +58,6 @@ def _object(value):
     return value
 
 
-def _target(value):
-    if not isinstance(value, list):
-        return _object(value)
-    if len(value) not in (2, 3) or any(type(x) not in (int, float) for x in value):
-        raise ValueError("A navigation point needs two or three finite numbers")
-    try:
-        values = [float(x) for x in value]
-    except OverflowError as exc:
-        raise ValueError("Navigation coordinates must be finite") from exc
-    if not all(math.isfinite(x) for x in values):
-        raise ValueError("Navigation coordinates must be finite")
-    return values
-
-
 def _request(value):
     if not isinstance(value, dict):
         raise ValueError("Submit exactly one skill object")
@@ -80,10 +66,10 @@ def _request(value):
         return {"skill": skill, **base_motion_target(value)}
     if skill == "look":
         return {"skill": skill, **look_target(value)}
-    if skill == "release" and keys == {"skill"}:
+    if skill in ("release", "look_at_gripper") and keys == {"skill"}:
         return {"skill": skill}
     if skill == "navigate" and keys == {"skill", "target"}:
-        return {"skill": skill, "target": _target(value["target"])}
+        return {"skill": skill, "target": navigation_station(value["target"])}
     if skill == "pick" and keys in ({"skill", "target"}, {"skill", "object_id"}):
         return {"skill": skill, "target": _object(value.get("target", value.get("object_id")))}
     if skill in ("place_on", "place_in") and keys in (
@@ -91,7 +77,7 @@ def _request(value):
     ):
         return {"skill": skill, "object": _object(value.get("object", value.get("object_id"))),
                 "target": _object(value["target"])}
-    raise ValueError("Expected navigate, move_base, rotate_base, pick, place_on, place_in, release or look with its required fields")
+    raise ValueError("Expected navigate, move_base, rotate_base, pick, place_on, place_in, release, look or look_at_gripper with its required fields")
 
 
 class SkillAPI:

@@ -7,10 +7,10 @@ import time
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
-from numbers import Real
 from pathlib import Path
 
 from robot.base_motion import BASE_MOTIONS, base_motion_target
+from robot.props import navigation_station
 
 
 _PLACEMENT_FIELDS = {"object_id": ("object", "object_id"), "target": ("target",)}
@@ -20,6 +20,7 @@ _FIELDS = {
     "place_on": _PLACEMENT_FIELDS,
     "place_in": _PLACEMENT_FIELDS,
     "release": {},
+    "look_at_gripper": {},
 }
 _PUBLIC_FIELDS = ("phase", "arm_joint_positions", "gripper_joint_positions",
                   "base_command", "gripper_command")
@@ -48,19 +49,6 @@ def _json_copy(value):
 
 def _identifier(value):
     return value if isinstance(value, str) and value.strip() else None
-
-
-def _coordinates(value):
-    message = "Navigation coordinates must contain two or three finite numbers"
-    if len(value) not in (2, 3) or any(isinstance(n, bool) or not isinstance(n, Real) for n in value):
-        raise ValueError(message)
-    try:
-        coordinates = [float(n) for n in value]
-    except (ValueError, OverflowError) as exc:
-        raise ValueError(message) from exc
-    if not all(math.isfinite(n) for n in coordinates):
-        raise ValueError(message)
-    return coordinates
 
 
 # Stretch URDF limits for joint_head_pan and joint_head_tilt, exposed in degrees.
@@ -101,8 +89,8 @@ def parse_skill_step(step):
         if len(present) != 1:
             raise ValueError(f"{skill} requires exactly one of " + ", ".join(aliases))
         value = step[present[0]]
-        if skill == "navigate" and isinstance(value, (list, tuple)):
-            values[field] = _coordinates(value)
+        if skill == "navigate":
+            values[field] = navigation_station(value)
         else:
             if _identifier(value) is None:
                 raise ValueError(f"{present[0]} must be a nonempty string")

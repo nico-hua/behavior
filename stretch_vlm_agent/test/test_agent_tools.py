@@ -11,9 +11,10 @@ def parse(name, **arguments):
 
 class AgentToolTests(unittest.TestCase):
     def test_named_targets_match_advertised_roles(self):
-        nav = SCHEMAS["navigate"]["properties"]["target"]["anyOf"][0]
+        nav = SCHEMAS["navigate"]["properties"]["target"]
         graspable = {"can", "water_bottle"}
-        self.assertEqual(set(nav["enum"]), graspable | {"blue_table", "brown_table", "trash_bin"})
+        self.assertEqual(nav["type"], "string")
+        self.assertEqual(set(nav["enum"]), {"blue_table", "brown_table", "trash_bin"})
         for target in nav["enum"]:
             self.assertEqual(parse("navigate", target=target), {"target": target})
         for tool, parameter, choices in [
@@ -26,6 +27,8 @@ class AgentToolTests(unittest.TestCase):
             self.assertEqual(set(SCHEMAS[tool]["properties"][parameter]["enum"]), choices)
         for obj in graspable:
             with self.subTest(obj=obj):
+                with self.assertRaises(ValueError):
+                    parse("navigate", target=obj)
                 self.assertEqual(parse("pick", target=obj), {"target": obj})
                 for tool, target in [("place_on", "blue_table"), ("place_in", "trash_bin")]:
                     self.assertEqual(parse(tool, object=obj, target=target), {"object": obj, "target": target})
@@ -52,11 +55,8 @@ class AgentToolTests(unittest.TestCase):
             self.assertEqual(parse("navigate", target=alias)["target"], name)
             self.assertEqual(parse("place_on", object="can", target=alias)["target"], name)
 
-    def test_navigation_points_accept_only_finite_world_coordinates(self):
+    def test_navigation_rejects_coordinates(self):
         for point in ([0, 1.5], [-.5, .2, math.pi]):
-            self.assertEqual(parse("navigate", target=point)["target"], point)
-        for point in ([1], [1, 2, 3, 4], [False, 0], [1, float("inf")],
-                      [1, float("nan")], [1, "2"], [10**400, 0]):
             with self.subTest(point=point), self.assertRaises(ValueError):
                 parse("navigate", target=point)
 
@@ -89,7 +89,7 @@ class AgentToolTests(unittest.TestCase):
                     parse(name, **args)
 
     def test_no_argument_tools_reject_extra_fields(self):
-        for name in ("observe", "get_robot_pose", "release"):
+        for name in ("observe", "get_robot_pose", "release", "look_at_gripper"):
             self.assertEqual(parse(name), {})
             with self.assertRaises(ValueError):
                 parse(name, target="can")

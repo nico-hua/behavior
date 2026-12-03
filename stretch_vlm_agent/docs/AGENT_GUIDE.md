@@ -82,9 +82,9 @@ read -r -p '请粘贴任务 ID 并回车：' task_id &&
 
 ## 运行过程
 
-每个任务从用户原文和当前双摄开始，每轮由模型决定一个工具。可用动作是 `look`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release`。可读工具是 `get_robot_pose` 和 `observe`。`look` 的角度为绝对度数，水平正左负右、俯仰正上负下。`navigate` 用于先接近目标。停车后，若双摄画面显示需要微调，Agent 可以调用 `move_base` 前进或后退 10–20 厘米，或用 `rotate_base` 原地左转或右转 5–30 度。两者以当前车身为参照，每次调整后都能取得新的机载观测。模型通过机载画面观察环境，通过工具读取自身位姿和技能反馈。操作者可通过机器人接口查询场景真值或重置。
+每个任务从用户原文和当前双摄开始，每轮由模型决定一个工具。可用动作是 `look`、`look_at_gripper`、`navigate`、`move_base`、`rotate_base`、`pick`、`place_on`、`place_in`、`release`。可读工具是 `get_robot_pose` 和 `observe`。`look` 的角度为绝对度数，水平正左负右、俯仰正上负下。要从头部看夹爪和周围工作区，可以直接调用无参数的 `look_at_gripper`。再看动作后返回的 HEAD 画面。手臂姿态会改变夹爪在 HEAD 中的位置，抓取前仍需用 WRIST 检查对齐。`navigate` 用于先到达蓝桌、棕桌或垃圾桶旁。要抓物品时，先观察它在哪张桌上，再导航到这张桌子。停车后，若腕部画面显示需要微调，Agent 可以调用 `move_base` 前进或后退 10–20 厘米，或用 `rotate_base` 原地左转或右转 5–30 度。两者以当前车身为参照，每次调整后都能取得新的机载观测。模型通过机载画面观察环境，通过工具读取自身位姿和技能反馈。操作者可通过机器人接口查询场景真值或重置。
 
-系统提示保存在 `agent/prompts/system.md`，其中列出五个可按对象导航的目标。`can`（易拉罐）和 `water_bottle`（水瓶）可作为 `pick` 的目标，也可作为 `place_on` 和 `place_in` 的持有物。`blue_table` 和 `brown_table` 可作为 `place_on` 的目标台面，`trash_bin` 可作为 `place_in` 的目标容器。导航也可以直接指定世界坐标。工具按参数用途校验这些 ID。门、地板等其他物体只要在画面中可见，模型也可以描述。
+系统提示保存在 `agent/prompts/system.md`，其中列出三个导航工位和两种可抓物。`can`（易拉罐）和 `water_bottle`（水瓶）可作为 `pick` 的目标，也可作为 `place_on` 和 `place_in` 的持有物。`blue_table` 和 `brown_table` 可作为 `place_on` 的目标台面，`trash_bin` 可作为 `place_in` 的目标容器。工具按参数用途校验这些 ID。门、地板等其他物体只要在画面中可见，模型也可以描述。
 
 动作提交后按原动作 ID 查询终态。每一轮的图像按“HEAD 头部标签 → 头部 JPEG → WRIST 腕部标签 → 腕部 JPEG”发送，携带各自的采样编号和时间。动作后只采用终态之后采集的新图；缺帧会标明对应相机。图像由本机读取并编码为图像内容传给模型。模型自行决定何时结束，并直接返回自然语言答复。消息、采样编号、动作 ID 和执行结果仍随任务归档，方便后续监控和独立验收。
 

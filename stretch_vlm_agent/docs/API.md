@@ -2,16 +2,16 @@
 
 在仿真服务器的 **Bash** 终端执行示例。机器人、双摄和 VLM Agent 的 HTTP 地址均为 `http://127.0.0.1:18765`。下列 `curl` 可以单独复制执行。每次提交后保存返回的 ID。自然语言任务使用任务 ID 查询，手动技能和重置使用动作 ID 查询。
 
-| 想做什么 | 接口 |
-| --- | --- |
-| 让机器人执行一段自然语言指令 | `POST /tasks`、`GET /tasks/{task_id}` |
-| 取消正在执行的自然语言任务 | `POST /tasks/{task_id}/cancel` |
-| 查看模型配置和当前任务 | `GET /agent/health` |
-| 查看仿真就绪状态、当前动作或会话 | `GET /health`、`GET /status` |
-| 列出场景物品，读取底盘坐标 | `GET /scene/objects`、`GET /robot/pose` |
-| 获取头部、腕部画面 | `GET /cameras/head`、`GET /cameras/wrist` |
+| 想做什么                           | 接口                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------- |
+| 让机器人执行一段自然语言指令       | `POST /tasks`、`GET /tasks/{task_id}`                                             |
+| 取消正在执行的自然语言任务         | `POST /tasks/{task_id}/cancel`                                                      |
+| 查看模型配置和当前任务             | `GET /agent/health`                                                                 |
+| 查看仿真就绪状态、当前动作或会话   | `GET /health`、`GET /status`                                                      |
+| 列出场景物品，读取底盘坐标         | `GET /scene/objects`、`GET /robot/pose`                                           |
+| 获取头部、腕部画面                 | `GET /cameras/head`、`GET /cameras/wrist`                                         |
 | 手动执行、查询或取消一个机器人技能 | `POST /actions`、`GET /actions/{action_id}`、`POST /actions/{action_id}/cancel` |
-| 恢复当前场景的启动状态 | `POST /reset`，通过 `GET /actions/{action_id}` 查询结果 |
+| 恢复当前场景的启动状态             | `POST /reset`，通过 `GET /actions/{action_id}` 查询结果                           |
 
 ## 自然语言任务
 
@@ -36,13 +36,13 @@ read -r -p '请粘贴任务 ID 并回车：' task_id &&
   curl --noproxy '*' -sS "http://127.0.0.1:18765/tasks/$task_id" -w '\n'
 ```
 
-| 返回字段 | 含义 |
-| --- | --- |
-| `status` | `queued` 排队中，`running` 执行中，`cancelling` 正在取消。终态为 `succeeded`（模型已给出答复）、`incomplete`（如超时或动作结果未知）、`failed`（如模型请求失败）或 `cancelled`（已取消） |
-| `task`、`answer`、`error` | 原始任务、Agent 最终答复和错误信息 |
-| `created_at`、`started_at`、`ended_at` | 任务受理、开始和结束的 UTC 时间 |
-| `steps` | 按时间排列的观测、模型调用、工具调用和工具结果。物理动作结果中的 `action_id` 可用于查询该动作 |
-| `message_log` | 消息文件相对于任务归档根目录的路径。默认根目录为项目下的 `records/tasks/`。同次任务的原图在 `<任务ID>/images/`，历史任务可能返回 `null` |
+| 返回字段                                     | 含义                                                                                                                                                                                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`                                   | `queued` 排队中，`running` 执行中，`cancelling` 正在取消。终态为 `succeeded`（模型已给出答复）、`incomplete`（如超时或动作结果未知）、`failed`（如模型请求失败）或 `cancelled`（已取消） |
+| `task`、`answer`、`error`              | 原始任务、Agent 最终答复和错误信息                                                                                                                                                                     |
+| `created_at`、`started_at`、`ended_at` | 任务受理、开始和结束的 UTC 时间                                                                                                                                                                        |
+| `steps`                                    | 按时间排列的观测、模型调用、工具调用和工具结果。物理动作结果中的 `action_id` 可用于查询该动作                                                                                                        |
+| `message_log`                              | 消息文件相对于任务归档根目录的路径。默认根目录为项目下的 `records/tasks/`。同次任务的原图在 `<任务ID>/images/`，历史任务可能返回 `null`                                                          |
 
 任务 ID 格式错误或不存在时返回 404。查询已结束的任务仍返回 HTTP 200。正文的 `status` 描述 Agent 运行状态，`answer` 保存模型的答复。用户目标是否实现可结合消息、机载图像和动作记录独立复核。归档结构、双摄消息和录像方法见[Agent 使用指南](AGENT_GUIDE.md)。
 
@@ -100,16 +100,16 @@ curl --noproxy '*' -fsS 'http://127.0.0.1:18765/scene/objects' |
   jq '.objects[] | select(.skill_target) | {id, category, color, position_m}'
 ```
 
-初始布局和技能参数如下。`navigate.target` 可以填表中任意 ID。
+五个对象的技能角色和初始位置如下。`skill_target` 表示该对象可用于至少一种技能，具体参数按下表选择。
 
-| 技能角色 | 对象 ID | 初始摆位 |
-| --- | --- | --- |
-| 可抓取，可作为放置动作的 `object` | `can`（易拉罐） | 蓝桌上 |
-| 可抓取，可作为放置动作的 `object` | `water_bottle`（水瓶） | 棕桌上 |
-| `place_on.target` 台面 | `blue_table`、`brown_table` | 两张固定矮桌 |
-| `place_in.target` 容器 | `trash_bin` | 桌旁的垃圾桶 |
+| 技能角色                                           | 对象 ID                         | 初始摆位     |
+| -------------------------------------------------- | ------------------------------- | ------------ |
+| 可抓取，可作为放置动作的 `object`                | `can`（易拉罐）               | 蓝桌上       |
+| 可抓取，可作为放置动作的 `object`                | `water_bottle`（水瓶）        | 棕桌上       |
+| `navigate.target` 工位、`place_on.target` 台面 | `blue_table`、`brown_table` | 两张固定矮桌 |
+| `navigate.target` 工位、`place_in.target` 容器 | `trash_bin`                   | 桌旁的垃圾桶 |
 
-手动技能调用兼容旧桌名 `source_table`（蓝桌）和 `target_table`（棕桌）。
+已有请求中的 `source_table` 和 `target_table` 是兼容别名，分别指向蓝桌和棕桌。新请求使用表中的规范 ID。
 
 ### `GET /robot/pose` · 获取底盘世界坐标
 
@@ -152,19 +152,27 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
 
 成功后，`result.api_result` 中的 `pan_deg`、`tilt_deg` 是实测角度，`target_pan_deg`、`target_tilt_deg` 是目标角度。可再获取头部图像确认视野。
 
-**导航 `navigate`。** 要靠近一个物体，令 `target` 为其对象 ID。下例前往水瓶附近。
+**从头部看夹爪 `look_at_gripper`。** 将头部云台转到绝对角度 `pan_deg=-90`、`tilt_deg=-65`（向右 90°、向下 65°）。在当前仿真标定姿态下，HEAD 能同时看到掌部和两个指尖，夹持区域接近画面中央。调用时只填技能名，适合用 HEAD 查看夹爪与手边工作区。机械臂伸出、抬高或遇到遮挡时，夹爪在画面中的位置和可见范围会变化。抓取前仍用最新的 WRIST 画面判断物体是否居中。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"navigate","target":"water_bottle"}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"look_at_gripper"}' -w '\n'
 ```
 
-也可以按世界坐标导航。`target` 接受 `[x, y]` 或 `[x, y, yaw]`。位置以米为单位，航向以弧度为单位。
+用返回的动作 ID 查询 `GET /actions/{action_id}`，等 `status` 为 `succeeded` 后再取头部画面。下面的命令会打印 `X-Captured-At`，并将 JPEG 保存到当前目录。若采集时间早于或等于动作的 `ended_at`，再次执行取图命令即可刷新图像。
+
+```bash
+curl --noproxy '*' -fsS -D - 'http://127.0.0.1:18765/cameras/head' -o stretch-gripper-head.jpg
+```
+
+**导航 `navigate`。** `target` 指定的三个固定工位为 `blue_table`（蓝桌）、`brown_table`（棕桌）和 `trash_bin`（垃圾桶）。物体 ID `can`、`water_bottle` 或世界坐标数组都会返回 HTTP 400。下例前往棕桌，适用于观察到水瓶在棕桌上的情况。
 
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
-  -H 'Content-Type: application/json' -d '{"skill":"navigate","target":[-0.45,0,0.25]}' -w '\n'
+  -H 'Content-Type: application/json' -d '{"skill":"navigate","target":"brown_table"}' -w '\n'
 ```
+
+到达工位后，根据新的腕部画面判断是否需要用 `move_base` 或 `rotate_base` 微调，再用物体 ID 调用 `pick`。
 
 **底盘前进或后退 `move_base`。** `distance_m` 是沿动作开始时车头方向的相对位移，单位为米。单次距离的绝对值为 0.10–0.20 米（含边界）。正值前进，负值后退。前进 10 厘米的命令如下。
 
@@ -200,6 +208,8 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
 
 **抓取 `pick`。** 靠近目标后，将 `target` 设为 `can` 或 `water_bottle`。下例抓取水瓶。
 
+如果闭爪后确认手中为空，机器人会抬离抓取点，收回四节伸缩臂，再张开夹爪。整个撤回过程属于本次 `pick`，动作结束后仍返回 `failed`。`error.message` 会说明空爪已收回，或撤回在哪一步受阻。如果夹住了其他物体，会保留夹持并报告失败。再次抓取前，请用新的腕部画面重新对齐。
+
 ```bash
 curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
   -H 'Content-Type: application/json' -d '{"skill":"pick","target":"water_bottle"}' -w '\n'
@@ -226,7 +236,7 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/actions' \
   -H 'Content-Type: application/json' -d '{"skill":"release"}' -w '\n'
 ```
 
-手动搬运时，每一步先等上一步的动作 ID 返回 `succeeded`。例如，把水瓶放进垃圾桶的顺序是 `navigate(water_bottle)`、`pick(water_bottle)`、`navigate(trash_bin)`、`place_in(water_bottle, trash_bin)`。也可以把完整目标作为一条自然语言任务提交给 Agent。
+手动搬运时，每一步先等上一步的动作 ID 返回 `succeeded`。例如，观察到水瓶在棕桌上时，先 `navigate(brown_table)`，从腕部画面确认水瓶对齐后 `pick(water_bottle)`，再 `navigate(trash_bin)` 并执行 `place_in(water_bottle, trash_bin)`。也可以把完整目标作为一条自然语言任务提交给 Agent。
 
 ### `GET /actions/{action_id}` · 查询技能或重置的结果
 
@@ -264,10 +274,10 @@ curl --noproxy '*' -sS -X POST 'http://127.0.0.1:18765/reset' -w '\n'
 
 ## 在线接口文档与错误处理
 
-| 路径 | 格式及用途 |
-| --- | --- |
-| `GET /docs` | Swagger UI 的 HTML 页面。浏览器打开 `http://127.0.0.1:18765/docs` 可查看并试调接口 |
-| `GET /openapi.json` | FastAPI 发布的 OpenAPI JSON 定义，包含当前路径、HTTP 方法和请求结构 |
+| 路径                  | 格式及用途                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `GET /docs`         | Swagger UI 的 HTML 页面。浏览器打开 `http://127.0.0.1:18765/docs` 可查看并试调接口 |
+| `GET /openapi.json` | FastAPI 发布的 OpenAPI JSON 定义，包含当前路径、HTTP 方法和请求结构                  |
 
 ```bash
 curl --noproxy '*' -fsS 'http://127.0.0.1:18765/docs' -o stretch-api.html
@@ -279,11 +289,11 @@ curl --noproxy '*' -fsS 'http://127.0.0.1:18765/openapi.json' -o stretch-openapi
 
 业务接口发生请求错误时，响应正文中的 `error` 会给出原因。用 `curl -i` 可以同时查看 HTTP 状态码和响应头。
 
-| HTTP 状态码 | 含义及处理 |
-| --- | --- |
-| 200 / 202 | 查询成功 / 异步请求已受理。对已受理的任务或动作，按返回的 ID 查询终态 |
-| 400 / 415 | 检查 JSON、必填字段和角度范围。发送 JSON 时使用 `Content-Type: application/json` |
-| 404 | 检查路径、ID 和对应的查询接口。动作 ID 和任务 ID 分别由各自的提交接口返回 |
-| 409 | 提交时已有操作，或请求取消的任务或动作已经以其他状态结束。机器人状态查 `/status`，Agent 任务查 `/agent/health` |
-| 413 | 请求体过大。`/actions` 和 `/reset` 上限 8 KiB，`/tasks` 上限 32 KiB |
-| 502 / 503 | 检查 Agent 进程、机器人就绪状态、相机首帧或错误正文。提交后若响应中断，先检查活动任务或动作，避免重复下发 |
+| HTTP 状态码 | 含义及处理                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| 200 / 202   | 查询成功 / 异步请求已受理。对已受理的任务或动作，按返回的 ID 查询终态                                              |
+| 400 / 415   | 检查 JSON、必填字段和角度范围。发送 JSON 时使用 `Content-Type: application/json`                                 |
+| 404         | 检查路径、ID 和对应的查询接口。动作 ID 和任务 ID 分别由各自的提交接口返回                                          |
+| 409         | 提交时已有操作，或请求取消的任务或动作已经以其他状态结束。机器人状态查 `/status`，Agent 任务查 `/agent/health` |
+| 413         | 请求体过大。`/actions` 和 `/reset` 上限 8 KiB，`/tasks` 上限 32 KiB                                          |
+| 502 / 503   | 检查 Agent 进程、机器人就绪状态、相机首帧或错误正文。提交后若响应中断，先检查活动任务或动作，避免重复下发          |
