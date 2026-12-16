@@ -1,0 +1,42 @@
+{
+  "scene_source": "stretch_1",
+  "resources": [],
+  "robots": [
+    {
+      "id": "stretch_1",
+      "model": "stretch",
+      "description": "Rs_int 房间的 robot_1",
+      "url": "http://127.0.0.1:18765",
+      "evidence_dir": "../stretch_vlm_agent/records/tasks"
+    }
+  ],
+  "models": {
+    "stretch": {
+      "adapter": "stretch",
+      "description": "带头部和腕部相机、单伸缩臂和夹爪的差速移动机器人",
+      "limits": [
+        "只在 blue_table、brown_table、trash_bin 三个工位操作，单次只搬一件物品",
+        "只抓取桌面上可达的 can 或 water_bottle，不从垃圾桶中取物",
+        "抓取前对齐，抓取后保持夹持直至到达放置位置"
+      ],
+      "skills": {
+        "observe": {"description": "获取头部和腕部的新画面", "conditions": "至少一路相机可用", "read_only": true},
+        "get_robot_pose": {"description": "查询自身世界位姿", "conditions": "仿真就绪", "read_only": true},
+        "look": {"description": "转动头部观察", "conditions": "在头部关节范围内，先建立夹爪视角", "read_only": true},
+        "look_at_gripper": {"description": "将头部对准夹爪区", "conditions": "需要观察当前工作区", "read_only": true},
+        "navigate": {"description": "导航到桌子或垃圾桶旁", "conditions": "blue_table、brown_table 或 trash_bin 可达"},
+        "move_base": {"description": "前后微调", "conditions": "单次 0.10 至 0.20 米"},
+        "rotate_base": {"description": "原地转向", "conditions": "单次 5 至 30 度"},
+        "pick": {"description": "抓起易拉罐或水瓶", "conditions": "到达所在桌边，物体可达且夹爪空闲"},
+        "place_on": {"description": "放到桌面", "conditions": "已持有物品且桌面有空位"},
+        "place_in": {"description": "投入垃圾桶", "conditions": "已持有物品并接近垃圾桶开口"},
+        "release": {"description": "原地松爪", "conditions": "无需指定桌面或容器"}
+      },
+      "outcomes": {
+        "inside": {"requires": ["navigate", "pick", "place_in"], "subjects": ["can", "water_bottle"], "targets": ["trash_bin"]},
+        "on": {"requires": ["navigate", "pick", "place_on"], "subjects": ["can", "water_bottle"], "targets": ["blue_table", "brown_table"]},
+        "report": {"requires": ["observe"]}
+      }
+    }
+  }
+}

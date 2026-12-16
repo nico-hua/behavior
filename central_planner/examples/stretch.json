@@ -1,0 +1,13 @@
+{
+  "tasks": [
+    {
+      "id": "recycle_can",
+      "description": "找到蓝桌 blue_table 上的易拉罐 can，将它放进垃圾桶 trash_bin，松爪并检查结果。",
+      "required_skills": ["navigate", "pick", "place_in"],
+      "depends_on": [],
+      "objects": ["can", "blue_table", "trash_bin"],
+      "resources": ["can", "blue_table", "trash_bin"],
+      "expected": {"kind": "inside", "subject": "can", "target": "trash_bin", "description": "易拉罐已释放并位于垃圾桶内"}
+    }
+  ]
+}

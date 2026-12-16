@@ -1,0 +1,31 @@
+{
+  "tasks": [
+    {
+      "id": "move_can",
+      "description": "将左桌上的易拉罐 can 放到托盘 tray 上。",
+      "required_skills": ["carry"],
+      "depends_on": [],
+      "objects": ["can", "left_table", "tray"],
+      "resources": ["can", "left_table", "tray"],
+      "expected": {"kind": "on", "subject": "can", "target": "tray", "description": "易拉罐位于托盘上"}
+    },
+    {
+      "id": "move_bottle",
+      "description": "将右桌上的水瓶 water_bottle 放入回收桶 bin。",
+      "required_skills": ["carry"],
+      "depends_on": [],
+      "objects": ["water_bottle", "right_table", "bin"],
+      "resources": ["water_bottle", "right_table", "bin"],
+      "expected": {"kind": "inside", "subject": "water_bottle", "target": "bin", "description": "水瓶在回收桶里"}
+    },
+    {
+      "id": "check",
+      "description": "两件物品都搬完后读取 can 和 water_bottle 的当前位置。",
+      "required_skills": ["scan"],
+      "depends_on": ["move_can", "move_bottle"],
+      "objects": ["can", "water_bottle"],
+      "resources": [],
+      "expected": {"kind": "report", "description": "提供两件物品的位置报告"}
+    }
+  ]
+}
