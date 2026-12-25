@@ -9,6 +9,14 @@ DEFAULT_SIGNAL_PORT = 49100
 DEFAULT_MEDIA_PORT = 47998
 
 
+def stream_address(public_ip=None):
+    """Validate the advertised endpoint before loading Isaac Sim."""
+    address = IPv4Address(public_ip if public_ip is not None else os.getenv("STRETCH_WEBRTC_IP", DEFAULT_ADDRESS))
+    if address.is_unspecified:
+        raise ValueError("WebRTC requires an IPv4 address reachable from the streaming client")
+    return str(address)
+
+
 def prepare_streaming():
     """Call before importing OmniGibson. Its old browser-streaming extension is absent in Kit 107."""
     os.environ["OMNIGIBSON_HEADLESS"] = "1"
@@ -21,9 +29,7 @@ def enable_streaming(public_ip=None, signal_port=None, media_port=None):
     import omni.kit.app
     from isaacsim.core.utils.extensions import enable_extension
 
-    public_ip = str(IPv4Address(public_ip if public_ip is not None else os.getenv("STRETCH_WEBRTC_IP", DEFAULT_ADDRESS)))
-    if IPv4Address(public_ip).is_unspecified:
-        raise ValueError("STRETCH_WEBRTC_IP must be an IPv4 address reachable from the streaming client")
+    public_ip = stream_address(public_ip)
     signal_port = int(signal_port if signal_port is not None else os.getenv("STRETCH_WEBRTC_SIGNAL_PORT", DEFAULT_SIGNAL_PORT))
     media_port = int(media_port if media_port is not None else os.getenv("STRETCH_WEBRTC_MEDIA_PORT", DEFAULT_MEDIA_PORT))
     if not (1 <= signal_port <= 65535 and 1 <= media_port <= 65535):

@@ -1,5 +1,8 @@
-import os
 import asyncio
+import contextlib
+import io
+import json
+import os
 import signal
 from pathlib import Path
 import tempfile
@@ -7,8 +10,81 @@ import unittest
 from unittest.mock import patch
 
 from behavior_runtime import ROOT
-from behavior_runtime.__main__ import load_models, parse, sim_environment
+from behavior_runtime.__main__ import DEFAULT_ENV_FILE, load_models, main, parse, sim_environment
 from robot_agent.config import AgentConfig
+
+
+class LaunchOptionsTests(unittest.TestCase):
+    def setUp(self):
+        self.env_file = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".env"
+        self.enterContext(patch("behavior_runtime.__main__.DEFAULT_ENV_FILE", self.env_file))
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+
+    def test_defaults_and_ports(self):
+        self.assertEqual(DEFAULT_ENV_FILE, ROOT / ".env")
+        for contents in (None, "BEHAVIOR_HOST=\nBEHAVIOR_PORT=\nBEHAVIOR_WEBRTC_IP=\nBEHAVIOR_GPU=\n"):
+            with self.subTest(contents=contents):
+                if contents is not None:
+                    self.env_file.write_text(contents, encoding="utf-8")
+                args = parse(["serve"])
+                self.assertEqual(args.env_file, self.env_file)
+                self.assertEqual((args.host, args.port, args.sim_port), ("127.0.0.1", 18080, 18765))
+                self.assertEqual((args.webrtc_ip, args.gpu), (None, 1))
+                self.assertFalse(args.planner_use_vlm)
+        os.environ["OMNIGIBSON_GPU_ID"] = "2"
+        self.assertEqual(parse(["serve"]).gpu, 2)
+
+    def test_launch_precedence_and_simulator_environment(self):
+        self.env_file.write_text(
+            "BEHAVIOR_HOST=0.0.0.0\nBEHAVIOR_PORT=18081\nBEHAVIOR_WEBRTC_IP=10.1.2.4\nBEHAVIOR_GPU=2\n",
+            encoding="utf-8")
+        os.environ.update(OMNIGIBSON_GPU_ID="3", PLANNER_API_KEY="private", VLM_API_KEY="secret")
+        args = parse(["serve", "--scene", "configs/scenes/rs_int_dual.yaml"])
+        self.assertEqual((args.host, args.port, args.webrtc_ip, args.gpu),
+                         ("0.0.0.0", 18081, "10.1.2.4", 2))
+        env = sim_environment(args, ROOT)
+        self.assertNotIn("PLANNER_API_KEY", env)
+        self.assertNotIn("VLM_API_KEY", env)
+        self.assertEqual(env["STRETCH_WEBRTC_IP"], "10.1.2.4")
+        self.assertEqual(env["OMNIGIBSON_GPU_ID"], "2")
+        self.assertEqual(env["OMNIGIBSON_HEADLESS"], "1")
+
+        os.environ.update(BEHAVIOR_HOST="10.1.3.2", BEHAVIOR_PORT="18082",
+                          BEHAVIOR_WEBRTC_IP="10.1.3.3", BEHAVIOR_GPU="4")
+        args = parse(["serve"])
+        self.assertEqual((args.host, args.port, args.webrtc_ip, args.gpu),
+                         ("10.1.3.2", 18082, "10.1.3.3", 4))
+        args = parse(["serve", "--host", "10.1.4.2", "--port", "18083",
+                      "--webrtc-ip", "10.1.4.3", "--gpu", "0"])
+        self.assertEqual((args.host, args.port, args.webrtc_ip, args.gpu),
+                         ("10.1.4.2", 18083, "10.1.4.3", 0))
+
+    def test_host_override_does_not_change_file_or_stream(self):
+        self.env_file.write_text("BEHAVIOR_HOST=0.0.0.0\nBEHAVIOR_WEBRTC_IP=10.1.2.3\n", encoding="utf-8")
+        args = parse(["serve", "--host", "127.0.0.1"])
+        self.assertEqual((args.host, args.webrtc_ip), ("127.0.0.1", "10.1.2.3"))
+        self.assertEqual(parse(["serve"]).host, "0.0.0.0")
+
+    def test_check_prints_only_public_launch_options_and_honors_overrides(self):
+        self.env_file.write_text(
+            "BEHAVIOR_HOST=10.1.2.3/24\nBEHAVIOR_PORT=bad\nBEHAVIOR_GPU=bad\n"
+            "BEHAVIOR_WEBRTC_IP=bad\nPLANNER_API_KEY=planner-secret\nVLM_API_KEY=vision-secret\n",
+            encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            main(["check", "--host", "0.0.0.0", "--port", "18088", "--gpu", "0", "--webrtc-ip", "10.1.2.8"])
+        self.assertNotIn("secret", output.getvalue())
+        self.assertEqual(json.loads(output.getvalue())["launch"], {
+            "host": "0.0.0.0", "port": 18088,
+            "webrtc_ip": "10.1.2.8", "gpu": 0,
+        })
+
+    def test_invalid_settings_rejected_before_launch(self):
+        for setting in ("HOST=10.2.3.4/24", "HOST=0.0.0.0:80", "HOST=http://demo", "WEBRTC_IP=0.0.0.0",
+                        "WEBRTC_IP=invalid", "PORT=0", "PORT=65536", "PORT=18765", "PORT=text",
+                        "GPU=-1", "GPU=text"):
+            self.env_file.write_text("BEHAVIOR_" + setting, encoding="utf-8")
+            with self.subTest(setting=setting), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parse(["serve"])
 
 
 class LaunchTests(unittest.TestCase):
@@ -29,27 +105,17 @@ class LaunchTests(unittest.TestCase):
         finally:
             signal.signal(signal.SIGTERM, previous)
 
-    def test_defaults_and_ports(self):
-        args = parse(["serve"])
-        self.assertEqual((args.host, args.port, args.sim_port), ("127.0.0.1", 18080, 18765))
-        self.assertEqual(args.env_file, ROOT / ".env")
-        self.assertFalse(args.planner_use_vlm)
-        with patch.dict(os.environ, {"PLANNER_API_KEY": "private", "VLM_API_KEY":"secret"}, clear=True):
-            env = sim_environment(parse(["serve", "--webrtc-ip", "10.192.48.203"]), ROOT)
-        self.assertNotIn("PLANNER_API_KEY", env)
-        self.assertNotIn("VLM_API_KEY", env)
-        self.assertEqual(env["STRETCH_WEBRTC_IP"], "10.192.48.203")
-        self.assertEqual(env["OMNIGIBSON_HEADLESS"], "1")
-
     def test_one_file_can_select_distinct_models_and_keys(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             path = Path(tmp) / "alternate.env"
             path.write_text(
+                "BEHAVIOR_HOST=localhost\nBEHAVIOR_PORT=19090\nBEHAVIOR_GPU=0\n"
                 "PLANNER_BASE_URL=https://plan.test/v1\nPLANNER_MODEL=text\nPLANNER_API_KEY=plan-key\n"
                 "PLANNER_TIMEOUT=42\nPLANNER_JSON_MODE=true\n"
                 "VLM_BASE_URL=https://robot.test/v2\nVLM_MODEL=vision\nVLM_API_KEY=robot-key\n"
                 "AGENT_MAX_STEPS=19\nAGENT_TASK_TIMEOUT=400\n", encoding="utf-8")
             args = parse(["serve", "--env-file", str(path)])
+            self.assertEqual((args.env_file, args.host, args.port, args.gpu), (path, "localhost", 19090, 0))
             agent, planner, secret = load_models(args.env_file)
             self.assertEqual(agent, AgentConfig.load(path))
             self.assertEqual((agent.base_url, agent.model, agent.api_key), ("https://robot.test/v2", "vision", "robot-key"))

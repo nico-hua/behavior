@@ -14,7 +14,7 @@
 
 ## 1. 启动、停止和切换场景
 
-以下命令在 Linux 服务器的同一个 Bash 终端执行。首次部署按[模型配置说明](../README.md#模型配置)填写仓库根目录的 `.env`。默认分别读取 `PLANNER_*` 和 `VLM_*`。
+以下命令在 Linux 服务器的同一个 Bash 终端执行。首次部署在仓库根目录的 `.env` 填写[模型配置](../README.md#模型配置)和[公共启动参数](../README.md#公共启动参数)。各场景共用网络、端口和 GPU 配置。若修改了 `BEHAVIOR_PORT`，请同步调整下方的 `API` 地址。
 
 ```bash
 cd /home/yousatech/behavior
@@ -25,26 +25,28 @@ bash behavior.sh status
 
 ### 启动
 
-看到 `Not running` 后，从下面三条命令中**只执行一条**。脚本默认使用 GPU 1，可在所选命令末尾加 `--gpu 0`。同一场景的所有机器人随服务一起启动。
+看到 `Not running` 后，从下面三条命令中**只执行一条**。同一场景的所有机器人和任务控制台随服务一起启动。
 
-以下命令启用[局域网任务控制台](http://10.192.48.203:18080/)。`--lan 10.192.48.203/24` 允许本机和 `10.192.48.0/24` 网段的客户端访问中心 API 和网页。**服务无用户鉴权，请仅在可信网段启用**。若仅需本机访问，去掉 `--lan 10.192.48.203/24`，浏览器打开 [http://127.0.0.1:18080/](http://127.0.0.1:18080/)。`--webrtc-ip` 单独指定视频连接地址。
+当前服务器配置了 `BEHAVIOR_HOST=0.0.0.0` 和 `BEHAVIOR_PORT=18080`，控制台和 API 在所有 IPv4 接口监听。启动后可直接访问[任务控制台](http://10.192.48.203:18080/)。**服务无登录鉴权，任何能连接到该端口的用户都可以查看历史和控制仿真。**
+
+若只需本机访问，在启动命令末尾加 `--host 127.0.0.1`，浏览器打开[本机控制台](http://127.0.0.1:18080/)。临时切换显卡可加 `--gpu 0`。命令行只覆盖本次启动的对应设置。
 
 **单台 Stretch**。省略 `--scene` 时也会加载这个场景。
 
 ```bash
-bash behavior.sh start --scene configs/scenes/rs_int.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/rs_int.yaml
 ```
 
 **双台 Stretch**
 
 ```bash
-bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml
 ```
 
 **Franka 与 Stretch 高架接力**
 
 ```bash
-bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml
 ```
 
 ### 确认就绪
@@ -78,7 +80,7 @@ bash behavior.sh stop
 bash behavior.sh status
 ```
 
-只想把物体和机器人恢复到当前场景的初始状态时，可以[重置场景](api.md#reset)。重置不重新读取 YAML，切换场景或应用配置修改需要停止后重新启动。
+只想把物体和机器人恢复到当前场景的初始状态时，可以[重置场景](api.md#reset)。重置不重新读取 YAML 或 `.env`，切换场景或应用配置修改需要停止后重新启动。
 
 <a id="catalog"></a>
 
@@ -182,7 +184,7 @@ curl -fsS "$API/tasks/$ID" | jq '{id,status,plan,tasks,error}'
 - 机器人实例通过 `type` 引用型号。相机和控制器见 [Stretch](../configs/robot_types/stretch/robot.yaml)、[Franka](../configs/robot_types/franka/robot.yaml) 的型号文件。工具及限制见 [Stretch 技能](../configs/robot_types/stretch/skills.yaml)和 [Franka 技能](../configs/robot_types/franka/skills.yaml)。
 - 新增型号参见 [VLM Agent 接入教程](add-robot-vlm-agent.md)。新增场景时同步更新本页索引、启动命令、机器人和物体清单。
 
-下面的命令逐个校验场景文件，打印场景 ID、物体、机器人和型号。它不会启动 GPU 仿真，也不会中断当前会话。物理可达性和夹持效果仍需在仿真中验证。
+下面的命令逐个校验场景文件，打印场景 ID、物体、机器人和型号。输出中的 `launch` 可用于核对下次启动的公共参数。它不会启动 GPU 仿真，也不会中断当前会话。物理可达性和夹持效果仍需在仿真中验证。
 
 ```bash
 for scene in configs/scenes/*.yaml; do

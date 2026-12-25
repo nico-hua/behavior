@@ -18,10 +18,10 @@ python -B -m behavior_runtime check --scene "$SCENE"
 bash behavior.sh status
 ```
 
-按[模型配置说明](../README.md#模型配置)在根目录的 `.env` 中分别配置中心规划器和机器人 Agent。若服务已在运行，先查 `curl -fsS "$API/health" | jq .`。如果已加载 `high_shelf_transfer` 且未修改模型配置，可直接进入下一节。更换场景或模型时应等任务结束，再用 `bash behavior.sh stop` 停止旧进程，等 `status` 显示停止后启动。
+按[模型配置](../README.md#模型配置)和[公共启动参数](../README.md#公共启动参数)填写根目录的 `.env`。若修改了 HTTP 端口，同步调整 `API`。若服务已在运行，先查 `curl -fsS "$API/health" | jq .`。如果已加载 `high_shelf_transfer` 且未修改配置，可直接进入下一节。更换场景或配置时应等任务结束，再用 `bash behavior.sh stop` 停止旧进程，等 `status` 显示停止后启动。
 
 ```bash
-bash behavior.sh start --scene "$SCENE" --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene "$SCENE"
 curl -fsS "$API/health" | jq '{scene_id,ready,planner_configured,agent_configured,busy,active_task_id,stream}'
 ```
 
@@ -29,10 +29,10 @@ curl -fsS "$API/health" | jq '{scene_id,ready,planner_configured,agent_configure
 
 ## 下发、录像与验收
 
-确认水瓶在高架上。如果已完成上一轮搬运，先按下一节重置。下面一条命令会通过 18080 的 `POST /tasks` 发送自然语言指令，等待实际执行，在任务目录生成 `overview.mp4`，然后检查归档。
+确认水瓶在高架上。如果已完成上一轮搬运，先按下一节重置。下面一条命令会通过中心 API 的 `POST /tasks` 发送自然语言指令，等待实际执行，在任务目录生成 `overview.mp4`，然后检查归档。
 
 ```bash
-python -B -m tests.verify_handoff --submit --video
+python -B -m tests.verify_handoff --api "$API" --submit --video
 ```
 
 录像使用 FFmpeg 将全景采样帧按 6 fps 编码，播放时间与服务器实际耗时不同。省略 `--video` 可跳过录制。也可以使用[接口手册中的 curl](api.md#tasks)提交任务，避免重复提交同一条指令。

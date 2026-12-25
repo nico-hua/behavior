@@ -19,9 +19,31 @@
 
 两组配置可以使用不同厂商。地址保留服务要求的版本前缀，程序会追加 `/chat/completions`。中心模型需要根据任务和场景状态生成 JSON 任务图。机器人模型需要支持图像输入和工具调用，执行时会收到相机画面和动作反馈。
 
-同名进程环境变量优先于文件。统一服务的 `--env-file /path/to/settings.env` 会同时从指定文件读取两组配置。仅在希望中心复用机器人模型时添加 `--planner-use-vlm`，它会覆盖中心的接口地址、模型名和密钥选择。
+同名进程环境变量优先于文件。指定 `--env-file /path/to/settings.env` 后，两组模型和公共启动参数都从该文件读取，不再叠加根目录的 `.env`。仅在希望中心复用机器人模型时添加 `--planner-use-vlm`，它会覆盖中心的接口地址、模型名和密钥选择。
 
 服务在启动时读取配置。修改后请等任务结束，停止并重新启动服务。通过 `/health` 的 `planner_configured` 和 `agent_configured` 检查两组配置是否加载。启动本身不会发起推理请求。
+
+## 公共启动参数
+
+各场景共用根目录 `.env` 中的网络和 GPU 配置。下面是当前 Linux 服务器的设置。换机器时请按实际情况调整监听地址、WebRTC 地址和显卡编号。
+
+```dotenv
+BEHAVIOR_HOST=0.0.0.0
+BEHAVIOR_PORT=18080
+BEHAVIOR_WEBRTC_IP=10.192.48.203
+BEHAVIOR_GPU=1
+```
+
+| 配置项                 | 命令行覆盖                    | 作用                                                                                                                                |
+| ---------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `BEHAVIOR_HOST`      | `--host 127.0.0.1`           | 控制台和 API 的 HTTP 监听地址。`0.0.0.0` 监听所有 IPv4 接口，也可以指定本机 IPv4 地址、`localhost` 或主机名。未配置或留空时使用 `127.0.0.1` |
+| `BEHAVIOR_PORT`      | `--port 18080`              | 控制台与中心 API 共用的 HTTP 端口，默认 `18080`                                                                                   |
+| `BEHAVIOR_WEBRTC_IP` | `--webrtc-ip 10.192.48.203` | Isaac Sim WebRTC 客户端可达的服务器 IPv4 地址，不能填 `0.0.0.0`。留空时使用进程环境变量 `STRETCH_WEBRTC_IP`，未设置时沿用 `10.192.48.203` |
+| `BEHAVIOR_GPU`       | `--gpu 1`                   | 仿真 GPU 编号，从 0 开始。留空时使用进程环境变量 `OMNIGIBSON_GPU_ID`，未设置时默认 1                                              |
+
+**优先级从高到低为命令行参数、同名进程环境变量、选定的配置文件、程序默认值。** 命令行只覆盖本次启动显式指定的项目。`--host` 只影响 HTTP 监听，WebRTC 地址独立配置。
+
+修改 `.env` 后，等待当前任务结束，执行 `bash behavior.sh stop`，再用 `bash behavior.sh status` 确认显示 `Not running` 后启动。直接重复 `start` 不会让现有进程重新读取配置。
 
 ## 在 Linux 服务器运行
 
@@ -35,7 +57,7 @@ bash behavior.sh status
 curl -sS http://127.0.0.1:18080/health
 ```
 
-`check` 校验配置并打印场景摘要，不启动 GPU。脚本默认使用 GPU 1，`--gpu 0` 可指定其他 GPU。前台方式为 `python -m behavior_runtime serve` 加相同参数。默认场景是 [单机 Rs_int](configs/scenes/rs_int.yaml)。双机样例使用 [rs_int_dual.yaml](configs/scenes/rs_int_dual.yaml)。运行环境包含 Python 3.11、OmniGibson 3.9.1、Isaac Sim 5.1 和所需资产。[requirements.txt](requirements.txt) 只列出控制端依赖。脚本还用到 Linux 的 flock、/proc 和支持 pidfd 的系统 Python 3。
+`check` 校验场景并在输出的 `launch` 中列出启动参数，不启动 GPU。前台运行可用 `python -m behavior_runtime serve` 加相同参数。默认场景是 [单机 Rs_int](configs/scenes/rs_int.yaml)。双机样例使用 [rs_int_dual.yaml](configs/scenes/rs_int_dual.yaml)。运行环境包含 Python 3.11、OmniGibson 3.9.1、Isaac Sim 5.1 和所需资产。[requirements.txt](requirements.txt) 只列出控制端依赖。脚本还用到 Linux 的 flock、/proc 和支持 pidfd 的系统 Python 3。
 
 - `status` 表示进程是否在运行。初次加载需要等待，`/health` 的 `simulation_ready` 表示仿真就绪，`ready` 表示可以接收新的执行请求，`active_task_id` 标识当前任务。
 - `bash behavior.sh stop` 请求中心停止，中心会取消正在执行的任务并回收它启动的仿真。等待 `status` 显示停止后再切换配置。重复 `start` 不会替换现有实例。日志见 `runtime/behavior.log` 和 `records/sessions/<session>/console.log`。
@@ -45,28 +67,33 @@ curl -sS http://127.0.0.1:18080/health
 
 ### 局域网任务控制台
 
-在服务器上选择一个场景启动。若已有服务，先等待任务完成，再按[场景手册](docs/scenes.md#launch)停服。以下高架交接示例允许同一局域网直接访问。
+按[公共启动参数](#公共启动参数)配置后，以上双机命令就会启用局域网访问。切换到其他场景也只需更改 `--scene`。如果要临时改用 GPU 0 和 HTTP 端口 18081，可以先检查再启动，文件中的监听地址和 WebRTC 设置保持不变。
 
 ```bash
-cd /home/yousatech/behavior
-conda activate behavior
-bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml \
-  --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
+python -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml --gpu 0 --port 18081
+# 确认没有服务在运行，且 GPU 0 和 18081 端口可用后再启动
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --gpu 0 --port 18081
 ```
 
-同网段打开 [Behavior 任务控制台](http://10.192.48.203:18080/)，服务器本机也可用 [127.0.0.1](http://127.0.0.1:18080/)。点击「填入示例」选择指令，使用「仅规划」查看任务图，或用「规划并执行」运行任务。详情、历史查询、全景快照、视角调整和重置操作见[控制台手册](docs/web-console.md)。页面由 FastAPI 直接提供，无需安装 Node.js 或另启服务。
+使用端口 18080 时，浏览器可直接打开 [Behavior 任务控制台](http://10.192.48.203:18080/)，服务器本机也可用 [127.0.0.1](http://127.0.0.1:18080/)。若覆盖了端口，记得同步修改浏览器地址和下方的 `API` 变量。点击「填入示例」选择指令，使用「仅规划」查看任务图，或用「规划并执行」运行任务。详情、历史查询、全景快照、视角调整和重置操作见[控制台手册](docs/web-console.md)。页面由 FastAPI 直接提供，无需安装 Node.js 或另启服务。
 
-仅在可信网络使用。上述 `--lan` 允许本机和 `10.192.48.0/24` 访问 HTTP 接口，网段内所有可连接的用户都能查看历史和控制仿真。服务没有登录鉴权。仿真内部端口 `18765` 保持回环监听。
+**服务没有登录鉴权，也不按客户端 IP 筛选请求。** 能连接到 HTTP 端口的用户都能查看历史、下发任务和重置场景。请仅在可信网络使用。仿真内部端口 `18765` 保持回环监听。
 
 ### 本机访问和 SSH 隧道
 
-省略 `--lan` 时默认监听服务器 `127.0.0.1:18080`。可用 `--host`、`--port` 手动变更监听地址和端口。`--host` 和 `--lan` 互斥，单独指定 `--host` 不会启用网段限制。
+只需本机访问时，设置 `BEHAVIOR_HOST=127.0.0.1`，或在本次启动时覆盖监听地址。
+
+```bash
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --host 127.0.0.1
+```
+
+若需要从工作站访问本机监听的服务，可建立 SSH 隧道。
 
 ```bash
 ssh -N -L 18080:127.0.0.1:18080 -p 35622 yousatech@10.192.48.203
 ```
 
-保持隧道打开，访问 [交互式文档](http://127.0.0.1:18080/docs)。在 **Isaac Sim WebRTC Streaming Client** 中直接连接 `10.192.48.203`，工作站需要能访问服务器的 TCP 49100 信令和 UDP 47998 媒体端口。中心 HTTP 隧道不会转发 WebRTC 媒体。使用 `GET /stream` 查看实际配置，跨主机部署时设置 `--webrtc-ip`，可选 `--signal-port` 和 `--media-port`。WebRTC 连接由 Isaac Sim 提供。扩展启用和端口监听并不保证客户端网络可达。
+保持隧道打开，访问[任务控制台](http://127.0.0.1:18080/)或[交互式文档](http://127.0.0.1:18080/docs)。在 **Isaac Sim WebRTC Streaming Client** 中直接连接 `10.192.48.203`，工作站需要能访问服务器的 TCP 49100 信令和 UDP 47998 媒体端口。中心 HTTP 隧道不会转发 WebRTC 媒体。使用 `GET /stream` 查看实际配置，跨主机部署时设置 `BEHAVIOR_WEBRTC_IP` 或 `--webrtc-ip`，可选 `--signal-port` 和 `--media-port`。WebRTC 连接由 Isaac Sim 提供。扩展启用和端口监听并不保证客户端网络可达。
 
 ## 下发与跟踪任务
 
