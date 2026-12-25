@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Behavior · 任务控制台</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/dag.css">
+  <link rel="stylesheet" href="/static/css/events.css">
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="history" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l3 2"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="m3 11 18-8-7 18-3-8-8-2Zm8 2L21 3"/></symbol>
+    <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M20 4v6h-6m6 0a8.5 8.5 0 1 0-.5 6"/></symbol>
+    <symbol id="camera-icon" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="graph" viewBox="0 0 24 24"><rect x="2" y="9" width="6" height="6" rx="1"/><rect x="16" y="3" width="6" height="6" rx="1"/><rect x="16" y="15" width="6" height="6" rx="1"/><path d="M8 12h4M16 6h-4v12h4"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <h1><img src="/static/mark.svg" width="32" height="32" alt="">Behavior <span>任务控制台</span></h1>
+      <div class="tools">
+        <button id="history-open"><svg><use href="#history"/></svg>任务历史</button>
+        <button id="reset" disabled><svg><use href="#reset-icon"/></svg>重置场景</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="status-line">
+      <div class="tools"><span id="connection" class="pill" role="status">连接中</span><b id="scene-name">—</b></div>
+      <div class="tools checks">
+        <span id="simulation">仿真</span><span id="planner">规划模型</span><span id="agent">机器人模型</span>
+      </div>
+    </div>
+    <div class="notice" id="notice" role="status" hidden></div>
+    <div class="notice" id="active-panel" hidden>
+      <span>当前另有任务正在进行</span>
+      <button id="active-go">查看执行进度</button>
+      <button id="active-cancel">取消活动任务</button>
+    </div>
+    <div class="columns">
+      <div class="stack">
+        <section class="panel" id="composer">
+          <div class="row">
+            <h2><svg><use href="#terminal"/></svg>新任务</h2>
+            <select id="examples" aria-label="填入当前场景示例"><option value="">填入示例</option></select>
+          </div>
+          <textarea id="instruction" rows="2" maxlength="4096" aria-label="任务指令" placeholder="输入自然语言指令，例如让机器人观察夹爪并汇报结果…"></textarea>
+          <div class="row">
+            <span class="small" id="hint">等待中心服务</span>
+            <div class="tools"><button id="plan" disabled>仅规划</button>
+              <button class="primary" id="execute" disabled><svg><use href="#send"/></svg>规划并执行</button></div>
+          </div>
+        </section>
+        <section class="panel" id="execution">
+          <div class="row">
+            <h2><svg><use href="#graph"/></svg><span id="run-label">任务详情</span></h2>
+            <div class="tools"><span class="pill" id="run-state" role="status" hidden></span><button id="cancel" class="danger compact" hidden>取消任务</button></div>
+          </div>
+          <div class="empty" id="empty-run">提交指令后，任务图和执行进度会显示在这里。</div>
+          <div id="run" hidden>
+            <p id="run-instruction"></p>
+            <div class="meta">
+              <button class="plain" id="run-copy" title="复制完整任务 ID"><code id="run-id"></code><svg><use href="#copy"/></svg></button>
+              <span id="run-scene"></span><span id="run-start"></span><span id="duration"></span>
+              <button class="plain" id="reuse">填回指令</button>
+            </div>
+            <div id="run-error" class="alert" role="alert" hidden></div>
+            <div class="row subhead"><h3>任务依赖图</h3><span class="small" id="progress"></span></div>
+            <div id="dag"></div>
+            <div id="node" hidden></div>
+            <details id="outcome" hidden>
+              <summary>查看最终节点的上报结果</summary>
+              <div id="reports"></div>
+            </details>
+          </div>
+          <p class="alert" id="tracking-error" role="alert" hidden></p>
+        </section>
+        <section class="panel" id="log">
+          <div class="row">
+            <h2>执行事件 <span class="small" id="count"></span></h2>
+            <div class="tools">
+              <button class="compact" id="all-events" hidden>查看全部</button>
+              <label><input type="checkbox" id="debug">调试模式</label>
+            </div>
+          </div>
+          <div id="events"></div>
+        </section>
+      </div>
+      <aside class="stack">
+        <section class="panel" id="scene">
+          <div class="row"><h2><svg><use href="#layers"/></svg>当前仿真现场</h2><span class="small" id="frame" aria-live="off">等待画面</span></div>
+          <button id="picture" aria-label="放大全景图" disabled>
+            <span id="placeholder">等待全景相机就绪</span>
+            <img id="overview" alt="当前场景的全景快照" hidden>
+            <svg><use href="#expand"/></svg>
+          </button>
+          <div class="row">
+            <button id="camera-open" class="plain" disabled><svg><use href="#camera-icon"/></svg>调整视角</button>
+            <button id="stream-open" class="plain"><svg><use href="#link"/></svg>WebRTC 连接</button>
+          </div>
+          <p id="camera-status" role="status" hidden></p>
+        </section>
+        <section class="panel" id="entities">
+          <div class="tools tabs">
+            <button id="robots-tab" aria-pressed="true" aria-controls="robots">机器人 <span></span></button>
+            <button id="objects-tab" aria-pressed="false" aria-controls="objects">物体 <span></span></button>
+          </div>
+          <div id="robots"></div>
+          <div id="objects" hidden></div>
+          <details id="scene-details"><summary>场景说明</summary><p id="description"></p><code id="session"></code></details>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <dialog id="history-dialog" aria-labelledby="history-title">
+    <div class="row"><h2 id="history-title">任务历史</h2>
+      <div class="tools"><button id="reload" class="compact">刷新</button><button class="plain" data-close aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    </div>
+    <form id="search"><input id="query" type="search" placeholder="搜索最近 200 条，或输入完整任务 ID" aria-label="搜索任务"><button>查找</button></form>
+    <p id="history-message" role="status"></p>
+    <div id="history-list"></div>
+  </dialog>
+  <dialog id="zoom-dialog" aria-label="全景快照">
+    <div class="row"><h2>当前全景快照</h2><button class="plain" data-close aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <img id="zoom" alt="放大的全景图">
+  </dialog>
+  <dialog id="camera-dialog" aria-label="调整视角">
+    <div class="row"><h2>调整全景视角</h2><button data-close class="plain" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p class="small">世界坐标，单位为米。此操作也会更新 WebRTC 画面。</p>
+    <form id="camera-form">
+      <div id="coordinates"></div>
+      <label>焦距（毫米）<input name="focal_length_mm" type="number" min="0.001" step="any" required></label>
+      <p class="alert" id="camera-error" role="alert" hidden></p>
+      <div class="row"><button id="default-view" type="button">填入默认值</button><button class="primary">应用视角</button></div>
+    </form>
+  </dialog>
+  <dialog id="stream-dialog" aria-label="WebRTC 连接">
+    <div class="row"><h2>Isaac Sim WebRTC Streaming Client</h2><button class="plain" data-close aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <div id="stream-info"></div>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2><p id="confirm-text"></p>
+    <form method="dialog" class="tools"><button value="back" autofocus>返回</button><button value="yes" class="danger" id="confirm"></button></form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

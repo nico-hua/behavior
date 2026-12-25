@@ -2,6 +2,7 @@
 
 在运行 `behavior_runtime serve` 的 Linux 服务器上执行。日常下发自然语言任务、查执行结果、调整全景视角和重置场景都用 **18080**。需要读取相机原图或单独调试机器人技能时，使用 **18765**。
 
+- [任务控制台与局域网访问](web-console.md)
 - [场景清单、启动、停止和切换](scenes.md)
 - [准备与接口速查](#start)
 - [提交任务、查看 DAG 和执行进度](#tasks)
@@ -25,19 +26,23 @@ SIM=http://127.0.0.1:18765
 curl -fsS "$API/health" | jq .
 ```
 
+中心服务默认只监听回环地址。按[局域网启动说明](web-console.md)加上 `--lan 10.192.48.203/24` 后，本机地址仍有效，同网段客户端可使用 `API=http://10.192.48.203:18080`。控制台和 API 共用端口，未启用用户鉴权。浏览器写请求的 `Origin` 必须与 API 同源，普通 `curl` 无需添加该请求头。仿真调试接口仍只允许本机访问。
+
 `ok=true` 表示中心 HTTP 服务可用。提交执行任务前查看 **`ready=true`**。加载期间看 `simulation_ready`，模型配置看 `planner_configured`、`agent_configured`，忙碌时看 `busy` 和 `active_task_id`。这些配置标记不会验证外部模型是否能正常推理。
 
 若模型配置标记为 `false`，按[模型配置说明](../README.md#模型配置)检查仓库根目录 `.env` 中的 `PLANNER_*` 与 `VLM_*`。如果启动时指定了 `--env-file`，两组都从该文件读取。同名进程环境变量优先，修改后需重启服务。
 
 | 中心接口                    | 用途                                 | 正常响应 |
 | --------------------------- | ------------------------------------ | -------- |
+| `GET /`、`GET /static/*`  | 任务控制台首页与静态资源             | 200      |
 | `GET /health`             | 检查就绪状态和活动任务               | 200      |
 | `POST /tasks`             | 提交一条指令，可选择仅规划           | 202      |
-| `GET /tasks`              | 查询近期任务                         | 200      |
+| `GET /tasks`              | 查询近期任务，可选 `details=true` 返回摘要 | 200      |
 | `GET /tasks/{id}`         | 查看 DAG、节点状态和最终结果         | 200      |
 | `GET /tasks/{id}/events`  | 分页查询调度、工具调用和上报事件     | 200      |
 | `POST /tasks/{id}/cancel` | 请求取消当前任务                     | 202      |
 | `GET /scene`              | 查看物体位置、关系、机器人和场景会话 | 200      |
+| `GET /scene/overview.jpg` | 读取当前会话的全景 JPEG              | 200      |
 | `GET /robots`             | 查看各机器人的状态和活动子任务       | 200      |
 | `GET /stream`             | 查询 WebRTC 地址和端口               | 200      |
 | `PUT /viewer/camera`      | 调整全景相机                         | 202      |
@@ -79,9 +84,14 @@ ID=$(curl -sS "$API/tasks" -H 'Content-Type: application/json' \
 
 ### 2.2 近期任务与详情 · `GET /tasks`、`GET /tasks/{id}`
 
+默认每条记录只含 `id`、`started_at` 和 `status`。加 `details=true` 后，额外返回 `instruction`、`scene_id`、`plan_only`、`ended_at` 和 `summary`。任务初始化期间部分字段可能为 `null`。查询更早的记录时可直接使用完整任务 ID。
+
 ```bash
 # 最近 10 次运行。limit 默认 20，范围 1～200
 curl -fsS "$API/tasks?limit=10" | jq '.runs'
+
+# 最近 200 条任务的摘要，与控制台历史列表使用同一接口
+curl -fsS "$API/tasks?details=true&limit=200" | jq '.runs'
 
 # 查看完整响应，包括本次指令、计划、各节点执行结果
 curl -fsS "$API/tasks/$ID" | jq .
@@ -166,6 +176,9 @@ curl -fsS "$API/tasks/$ID" | jq '{status,summary,error}'
 # 完整场景快照及当前会话
 curl -fsS "$API/scene" | jq .
 
+# 当前场景说明、初始视角和最近一次调整结果
+curl -fsS "$API/scene" | jq '{scene_id,description,default_viewer,viewer}'
+
 # 哪些物体在桌面、容器或机器人夹爪中
 curl -fsS "$API/scene" | jq '.objects[] | {id,name,position_m,on,inside,held_by}'
 
@@ -179,6 +192,15 @@ curl -fsS "$API/stream" | jq '{server,signal_port,signal_transport,media_port,me
 
 `position_m` 是实时世界坐标，单位为米。`agent_task_id` 对应当前 DAG 子任务，`active_action_id` 对应当前物理动作。Agent 思考时可能有子任务但没有物理动作。
 
+### 全景快照 · GET /scene/overview.jpg
+
+返回当前仿真会话最近生成的一帧 JPEG，响应包含 `Cache-Control: no-store`。接口不接受历史会话或文件路径选择。尚未生成全景图时返回 404，仿真未就绪或会话不匹配时返回 503。连续视频请使用 Isaac Sim WebRTC Streaming Client。
+
+```bash
+FRAME_DIR=$(mktemp -d)
+curl -fsS "$API/scene/overview.jpg" -o "$FRAME_DIR/overview.jpg" && echo "$FRAME_DIR/overview.jpg"
+```
+
 ### 调整全景相机 · PUT /viewer/camera
 
 `camera_eye` 和 `camera_target` 是必填的三维世界坐标，不能重合。`focal_length_mm` 为正数，默认 12.5。下例使用双机场景的全景视角，只影响观察画面，不改变机器人头部或腕部相机。
@@ -189,7 +211,7 @@ curl -sS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 curl -fsS "$API/scene" | jq '.viewer'
 ```
 
-核对 `viewer.id` 与返回的请求 ID，等待 `viewer.status` 变为 `succeeded`。此处只保留最近一次调整。要在下次启动时保留视角，修改场景 YAML 中的 `stream`。
+核对 `viewer.id` 与返回的请求 ID，等待 `viewer.status` 变为 `succeeded`。此处只保留最近一次调整。`GET /scene` 的 `default_viewer` 包含场景初始视角和补齐的默认参数，可直接作为请求体恢复视角。要在下次启动时保留视角，修改场景 YAML 中的 `stream`。
 
 <a id="reset"></a>
 
@@ -322,12 +344,13 @@ SIM_RESET_ID=$(curl -sS -X POST "$SIM/reset" | jq -er '.id // error(tostring)') 
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `curl: (7)`                               | 先用 `bash behavior.sh status` 查看进程，用 `ss -lnt '( sport = :18080 or sport = :18765 )'` 检查监听端口       |
 | 400 / 415 / 422                             | 检查 JSON、`Content-Type: application/json`、字段类型和技能参数。布尔值用 `true` 或 `false`，不加引号         |
+| 403                                         | 检查 `--lan` 允许的客户端网段。浏览器写请求需与控制台使用相同协议、主机和端口 |
 | 404                                         | 核对端口和 ID 类型，确认机器人存在。仿真动作与重置记录只在当前会话内短期保留                                        |
 | 409                                         | 查 `/health` 和 `/robots`。场景忙碌、资源冲突或取消已结束的任务都可能返回冲突                                   |
 | 503                                         | 检查场景加载、会话、配置摘要及模型配置。查看 `runtime/behavior.log` 和 `records/sessions/<session>/console.log` |
 | 节点 `unknown` 或 `requires_reset=true` | 动作结果未确认，先查任务事件和机器人状态，确认停止后通过中心重置场景                                                |
 
-排查错误时用 `curl -i -sS` 查看 HTTP 状态码和响应正文。中心通常用 `detail` 返回原因，仿真接口通常用 `error`。以下命令可直接查看两个运行中服务的路由清单。
+排查错误时用 `curl -i -sS` 查看 HTTP 状态码和响应正文。中心通常用 `detail` 返回原因，仿真接口通常用 `error`。以下命令可查看两个服务的 OpenAPI 路由清单，控制台首页和静态资源不在清单中。
 
 ```bash
 for BASE in "$API" "$SIM"; do

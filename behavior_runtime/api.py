@@ -4,13 +4,15 @@ import asyncio
 import re
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from pydantic import AliasChoices, Field
 
 from central_planner.models import Record, Text
 from .config import Stream, Vec3
 from .runtime import Runtime, make_workers
+from .sim.viewer import initial_view
 from .store import Store
+from .web import install_console, require_same_origin
 
 
 class Submission(Record):
@@ -39,7 +41,8 @@ def create_app(scene, records, *, planner, config, sim_url="http://127.0.0.1:187
                 store.close()
 
     runtime = None
-    app = FastAPI(title="Behavior · 多机器人规划与执行", version="1.0", lifespan=lifespan)
+    app = FastAPI(title="Behavior · 多机器人规划与执行", version="1.0", lifespan=lifespan,
+                  dependencies=[Depends(require_same_origin)])
     gate = asyncio.Lock()
 
     def busy():
@@ -73,6 +76,8 @@ def create_app(scene, records, *, planner, config, sim_url="http://127.0.0.1:187
                 runtime.pending_reset = None
         return snapshot
 
+    install_console(app, records, state)
+
     @app.get("/health")
     async def health():
         try:
@@ -92,7 +97,8 @@ def create_app(scene, records, *, planner, config, sim_url="http://127.0.0.1:187
 
     @app.get("/scene")
     async def scene_state():
-        return await state()
+        current = await state()
+        return {**current, "description": scene.description, "default_viewer": initial_view(**scene.stream)}
 
     @app.get("/stream")
     async def stream():
@@ -127,8 +133,9 @@ def create_app(scene, records, *, planner, config, sim_url="http://127.0.0.1:187
         return {k: run[k] for k in ("id", "status", "plan_only", "started_at")}
 
     @app.get("/tasks")
-    async def recent(limit: int = Query(20, ge=1, le=200)):
-        return {"runs": runtime.store.recent(limit)}
+    async def recent(limit: int = Query(20, ge=1, le=200), details: bool = False):
+        """近期任务。details=true 时附带指令、场景、规划模式、结束时间和节点统计。"""
+        return {"runs": runtime.store.recent(limit, details=details)}
 
     def lookup(uid):
         run = runtime.store.get(uid)

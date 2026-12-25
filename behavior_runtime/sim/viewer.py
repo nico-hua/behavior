@@ -2,7 +2,17 @@
 import math
 
 
-def validate_viewer(camera_eye, camera_target, focal_length_mm=12.5):
+DEFAULT_FOCAL_LENGTH_MM = 12.5
+
+
+def initial_view(camera_eye=None, camera_target=None, focal_length_mm=DEFAULT_FOCAL_LENGTH_MM):
+    """Resolve omitted scene settings identically in the console and simulation."""
+    return validate_viewer(camera_eye if camera_eye is not None else [-.64, .85, 1.62],
+                           camera_target if camera_target is not None else [.02, -.26, .47],
+                           focal_length_mm)
+
+
+def validate_viewer(camera_eye, camera_target, focal_length_mm=DEFAULT_FOCAL_LENGTH_MM):
     def number(value):
         if type(value) not in (float, int) or not math.isfinite(value):
             raise ValueError("Camera values must be finite numbers")
@@ -19,14 +29,13 @@ def validate_viewer(camera_eye, camera_target, focal_length_mm=12.5):
     return {"camera_eye": eye, "camera_target": target, "focal_length_mm": length}
 
 
-def frame_camera(sim, camera_eye=None, camera_target=None, focal_length_mm=12.5, *, warmup=True):
+def frame_camera(sim, camera_eye=None, camera_target=None, focal_length_mm=DEFAULT_FOCAL_LENGTH_MM, *, warmup=True):
     import numpy as np
     import torch
     from scipy.spatial.transform import Rotation
 
     camera = sim.viewer_camera
-    view = validate_viewer(camera_eye if camera_eye is not None else [-.64, .85, 1.62],
-                           camera_target if camera_target is not None else [.02, -.26, .47], focal_length_mm)
+    view = initial_view(camera_eye, camera_target, focal_length_mm)
     eye = np.array(view["camera_eye"])
     forward = np.array(view["camera_target"]) - eye
     forward /= np.linalg.norm(forward)

@@ -1,6 +1,6 @@
 # Behavior 多机器人规划与仿真
 
-查找场景、物体和机器人，或在 Linux 服务器上启动、停止及切换场景，请看[仿真场景手册](docs/scenes.md)。提交任务和查询结果请看 [API 手册](docs/api.md)。
+在浏览器使用[任务控制台](docs/web-console.md)下发指令、跟踪任务图、查看机器人动作和仿真画面。查找场景、物体和机器人，或在 Linux 服务器上启动、停止及切换场景，请看[仿真场景手册](docs/scenes.md)。命令行调用请看 [API 手册](docs/api.md)。
 
 从仓库根目录启动。一个控制进程提供 FastAPI、中心规划器和每台机器人的 VLM Agent。单独的仿真进程加载一个 OmniGibson 场景，在 Kit 主线程把所有机器人的动作合并为一次 `env.step`，并提供原生 WebRTC 画面。规划器与 Agent 直接在同一进程下发任务和接收上报。只有仿真接口使用本机 HTTP。
 
@@ -12,10 +12,10 @@
 
 中心规划器和机器人 Agent 默认读取仓库根目录的 `.env`。首次部署时参考 [.env.example](.env.example) 创建 `/home/yousatech/behavior/.env`，分别填入两组配置。已有文件请直接编辑，避免覆盖密钥。建议执行 `chmod 600 .env`，不要将密钥写入模板、场景文件或提交到 Git。
 
-| 使用方 | 接口地址、模型名、密钥 | 其他设置 |
-| --- | --- | --- |
-| 中心规划器 | `PLANNER_BASE_URL`、`PLANNER_MODEL`、`PLANNER_API_KEY` | `PLANNER_TIMEOUT` 为请求超时秒数。服务支持 JSON 对象模式时可设置 `PLANNER_JSON_MODE=true` |
-| 所有机器人 Agent | `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY` | `AGENT_MAX_STEPS` 限制工具轮数，`AGENT_TASK_TIMEOUT` 限制每个子任务的执行秒数 |
+| 使用方           | 接口地址、模型名、密钥                                       | 其他设置                                                                                      |
+| ---------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 中心规划器       | `PLANNER_BASE_URL`、`PLANNER_MODEL`、`PLANNER_API_KEY` | `PLANNER_TIMEOUT` 为请求超时秒数。服务支持 JSON 对象模式时可设置 `PLANNER_JSON_MODE=true` |
+| 所有机器人 Agent | `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`             | `AGENT_MAX_STEPS` 限制工具轮数，`AGENT_TASK_TIMEOUT` 限制每个子任务的执行秒数             |
 
 两组配置可以使用不同厂商。地址保留服务要求的版本前缀，程序会追加 `/chat/completions`。中心模型需要根据任务和场景状态生成 JSON 任务图。机器人模型需要支持图像输入和工具调用，执行时会收到相机画面和动作反馈。
 
@@ -43,7 +43,24 @@ curl -sS http://127.0.0.1:18080/health
 
 ## 从工作站访问
 
-中心默认监听服务器 `127.0.0.1:18080`。接口没有内置鉴权，建议使用 SSH 隧道。可用 `--host`、`--port` 变更监听地址和端口。
+### 局域网任务控制台
+
+在服务器上选择一个场景启动。若已有服务，先等待任务完成，再按[场景手册](docs/scenes.md#launch)停服。以下高架交接示例允许同一局域网直接访问。
+
+```bash
+cd /home/yousatech/behavior
+conda activate behavior
+bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml \
+  --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
+```
+
+同网段打开 [Behavior 任务控制台](http://10.192.48.203:18080/)，服务器本机也可用 [127.0.0.1](http://127.0.0.1:18080/)。点击「填入示例」选择指令，使用「仅规划」查看任务图，或用「规划并执行」运行任务。详情、历史查询、全景快照、视角调整和重置操作见[控制台手册](docs/web-console.md)。页面由 FastAPI 直接提供，无需安装 Node.js 或另启服务。
+
+仅在可信网络使用。上述 `--lan` 允许本机和 `10.192.48.0/24` 访问 HTTP 接口，网段内所有可连接的用户都能查看历史和控制仿真。服务没有登录鉴权。仿真内部端口 `18765` 保持回环监听。
+
+### 本机访问和 SSH 隧道
+
+省略 `--lan` 时默认监听服务器 `127.0.0.1:18080`。可用 `--host`、`--port` 手动变更监听地址和端口。`--host` 和 `--lan` 互斥，单独指定 `--host` 不会启用网段限制。
 
 ```bash
 ssh -N -L 18080:127.0.0.1:18080 -p 35622 yousatech@10.192.48.203
@@ -67,6 +84,8 @@ curl -fsS "$API/tasks/$ID/events?after=0&limit=100"
 
 | 方法与路径                                   | 行为                                                                                                    |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /`、`GET /scene/overview.jpg`       | 任务控制台与当前会话的全景快照                                                                          |
+| `GET /tasks?details=true&limit=20`         | 包含指令、场景、模式、时间、节点统计的近期任务摘要                                                      |
 | `GET /health`、`GET /stream`             | 就绪状态、模型是否配置、活动任务、WebRTC 地址与端口                                                     |
 | `GET /scene`、`GET /robots`              | 实时场景、物体关系、机器人姿态和当前子任务                                                              |
 | `PUT /viewer/camera`                       | 临时设置全景视角。返回 202，查看 `/scene` 的 `viewer.status` 确认生效。机器人头部和腕部相机不受影响 |

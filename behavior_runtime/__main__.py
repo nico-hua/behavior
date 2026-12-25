@@ -3,15 +3,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import ExitStack
+from ipaddress import IPv4Interface, IPv4Network, ip_address
 import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 from uuid import uuid4
 
 import uvicorn
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import JSONResponse
 
 from . import ROOT
 from .api import create_app
@@ -32,7 +37,10 @@ def parse(argv=None):
     cli.add_argument("command", choices=["serve", "check"])
     cli.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
     cli.add_argument("--records", type=Path, default=ROOT / "records")
-    cli.add_argument("--host", default="127.0.0.1")
+    addresses = cli.add_mutually_exclusive_group()
+    addresses.add_argument("--host", default="127.0.0.1")
+    addresses.add_argument("--lan", type=IPv4Interface, metavar="PRIVATE_IP/PREFIX",
+                           help="also serve the console and API on this private interface for its subnet")
     cli.add_argument("--port", type=port, default=18080)
     cli.add_argument("--sim-port", type=port, default=18765)
     cli.add_argument("--attach", action="store_true", help="use an already running simulator")
@@ -45,6 +53,12 @@ def parse(argv=None):
     cli.add_argument("--planner-use-vlm", action="store_true",
                      help="use the same VLM endpoint and credentials for the central planner")
     args = cli.parse_args(argv)
+    if args.lan:
+        network = args.lan.network
+        if (not any(network.subnet_of(IPv4Network(block))
+                    for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+                or args.lan.ip in (network.network_address, network.broadcast_address)):
+            cli.error("--lan expects a private host address with subnet, e.g. 10.192.48.203/24")
     if args.port == args.sim_port or args.gpu < 0:
         cli.error("use distinct ports and a non-negative GPU index")
     return args
@@ -97,7 +111,19 @@ def launch(args, directory):
             env=sim_environment(args, directory), pass_fds=(lock.fileno(),), start_new_session=True)
 
 
-async def serve_http(server):
+def restrict_lan(app, lan):
+    """Trust the TCP peer only. No forwarding headers or arbitrary Host names."""
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", str(lan.ip)])
+
+    @app.middleware("http")
+    async def subnet(request, call_next):
+        peer = ip_address(request.client.host) if request.client else None
+        if peer is None or not (peer.is_loopback or peer in lan.network):
+            return JSONResponse({"detail": "此地址不在允许的局域网内"}, status_code=403)
+        return await call_next(request)
+
+
+async def serve_http(server, lan=None):
     # Uvicorn replays captured signals after ASGI shutdown. A default SIGTERM
     # handler would terminate Python before it could reap the owned simulator.
     def request_stop(*_):
@@ -105,7 +131,13 @@ async def serve_http(server):
 
     saved = {s: signal.signal(s, request_stop) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
-        await server.serve()
+        if lan is None:
+            await server.serve()
+        else:
+            with ExitStack() as stack:
+                sockets = [stack.enter_context(socket.create_server((host, server.config.port)))
+                           for host in ("127.0.0.1", str(lan.ip))]
+                await server.serve(sockets=sockets)
     finally:
         for sig, handler in saved.items():
             signal.signal(sig, handler)
@@ -117,7 +149,10 @@ async def serve(args, scene):
     root = args.records.resolve()
     app = create_app(scene, root, planner=planner, config=config, session=session,
                      sim_url=f"http://127.0.0.1:{args.sim_port}", secrets=(key,))
-    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, workers=1))
+    if args.lan:
+        restrict_lan(app, args.lan)
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, workers=1,
+                                           proxy_headers=not args.lan))
     process = watcher = None
     if session:
         directory = root / "sessions" / session
@@ -131,7 +166,7 @@ async def serve(args, scene):
 
         watcher = asyncio.create_task(watch())
     try:
-        await serve_http(server)
+        await serve_http(server, args.lan)
         if process and process.poll() is not None:
             raise RuntimeError(f"Simulator exited ({process.returncode}), inspect {directory / 'console.log'}")
         if not server.started:

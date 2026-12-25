@@ -8,7 +8,7 @@
 | [rs_int_dual](#dual) | `robot_1`、`robot_2` · 两台 Stretch | 5 | 并行观察、分区操作、汇总结果 | [rs_int_dual.yaml](../configs/scenes/rs_int_dual.yaml) |
 | [high_shelf_transfer](#handoff) | `franka_1` · Franka Panda，`stretch_1` · Stretch | 6 | 固定臂取高处水瓶，移动机器人接力送达 | [high_shelf_transfer.yaml](../configs/scenes/high_shelf_transfer.yaml) |
 
-[启动与停止](#launch) · [物体和机器人清单](#catalog) · [检查现场与提交任务](#live) · [修改场景](#edit)
+[启动与停止](#launch) · [物体和机器人清单](#catalog) · [检查现场与提交任务](#live) · [修改场景](#edit) · [任务控制台](web-console.md)
 
 <a id="launch"></a>
 
@@ -27,27 +27,29 @@ bash behavior.sh status
 
 看到 `Not running` 后，从下面三条命令中**只执行一条**。脚本默认使用 GPU 1，可在所选命令末尾加 `--gpu 0`。同一场景的所有机器人随服务一起启动。
 
+以下命令启用[局域网任务控制台](http://10.192.48.203:18080/)。`--lan 10.192.48.203/24` 允许本机和 `10.192.48.0/24` 网段的客户端访问中心 API 和网页。**服务无用户鉴权，请仅在可信网段启用**。若仅需本机访问，去掉 `--lan 10.192.48.203/24`，浏览器打开 [http://127.0.0.1:18080/](http://127.0.0.1:18080/)。`--webrtc-ip` 单独指定视频连接地址。
+
 **单台 Stretch**。省略 `--scene` 时也会加载这个场景。
 
 ```bash
-bash behavior.sh start --scene configs/scenes/rs_int.yaml --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/rs_int.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
 ```
 
 **双台 Stretch**
 
 ```bash
-bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
 ```
 
 **Franka 与 Stretch 高架接力**
 
 ```bash
-bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml --webrtc-ip 10.192.48.203
+bash behavior.sh start --scene configs/scenes/high_shelf_transfer.yaml --lan 10.192.48.203/24 --webrtc-ip 10.192.48.203
 ```
 
 ### 确认就绪
 
-`Running PID` 只说明进程已经启动。首次加载 Isaac Sim 需要时间，等中心接口可访问后检查实际场景。
+`Running PID` 只说明进程已经启动。首次加载 Isaac Sim 需要时间。在[任务控制台](web-console.md)顶部核对场景名称和就绪状态，也可以用以下命令检查。
 
 ```bash
 bash behavior.sh status
@@ -145,6 +147,10 @@ bash behavior.sh status
 <a id="live"></a>
 
 ## 3. 检查现场与提交任务
+
+在控制台的「仿真现场」查看全景图，切换「机器人」和「物体」核对当前状态。把对应场景的示例指令填入「新任务」，选择「仅规划」检查任务图，或选择「规划并执行」实际操作仿真。查看历史任务时，现场画面仍属于当前会话。详见[控制台使用说明](web-console.md)。
+
+如需使用命令行，以下示例在服务器执行。
 
 `GET /robots` 查看实例、类型和当前任务。`GET /scene` 查看物体的位置、所在台面 `on`、所在容器 `inside` 和夹持者 `held_by`。
 

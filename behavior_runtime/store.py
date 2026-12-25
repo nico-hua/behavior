@@ -133,10 +133,15 @@ class Store:
             record = self.db.execute("SELECT data FROM runs WHERE id=?", (uid,)).fetchone()
         return json.loads(record[0]) if record else None
 
-    def recent(self, limit):
+    def recent(self, limit, *, details=False):
+        columns = "data" if details else "id,started_at,status"
         with self.lock:
-            rows = self.db.execute("SELECT id,started_at,status FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
+            rows = self.db.execute(f"SELECT {columns} FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+        if not details:
             return [dict(id=i, started_at=t, status=s) for i, t, s in rows]
+        fields = ("id", "started_at", "status", "instruction", "scene_id", "plan_only", "ended_at", "summary")
+        runs = (json.loads(data) for data, in rows)
+        return [{key: run.get(key) for key in fields} for run in runs]
 
     def emit(self, uid, event, task_id=None, robot_id=None):
         data = self.clean({**event, "at": now(), "run_id": uid, "task_id": task_id, "robot_id": robot_id})
