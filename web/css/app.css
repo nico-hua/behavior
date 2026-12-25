@@ -77,8 +77,13 @@ textarea { resize:vertical; display:block; width:100%; margin:12px 0; min-height
 .subhead { margin:15px 0 8px; border-top:1px solid var(--line); padding-top:14px }
 #node { margin-top:14px; padding:12px; background:var(--soft); border-radius:9px; font-size:13px }
 #node p { white-space:pre-wrap; margin-top:6px }
-#outcome { margin-top:14px; padding:10px 12px; border:1px solid #d5e5ff; background:#f6faff; border-radius:9px; font-size:13px }
-#outcome summary { color:var(--brand); font-weight:550 }
+#outcome, #model-usage { margin-top:14px; padding:10px 12px; border:1px solid #d5e5ff; background:#f6faff; border-radius:9px; font-size:13px }
+#outcome summary, #model-usage summary { color:var(--brand); font-weight:550 }
+#usage-total, .usage-row { font-variant-numeric:tabular-nums }
+#usage-total { display:inline-block; margin-left:6px; max-width:100%; color:var(--ink); font-weight:500 }
+.usage-row { border-top:1px solid var(--line); margin-top:8px; padding-top:8px }
+.usage-row .row { row-gap:2px }
+#model-usage p { margin-top:9px; font-size:12px }
 #reports b { display:block; margin:12px 0 5px }
 #reports p { white-space:pre-wrap; line-height:1.75 }
 #node code, .entity code { font-size:12px }

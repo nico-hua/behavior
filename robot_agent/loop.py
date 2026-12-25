@@ -3,6 +3,7 @@ import base64
 import json
 import time
 
+from model_options import model_result
 from .model_transport import ModelError, post_chat
 from .plugin import CLIENT_TOOLS
 
@@ -35,11 +36,18 @@ def _record_message(archive, message, step, *, images=None):
             raise ArchiveError("message_archive_write_failed") from exc
 
 
-def _chat(config, messages, timeout, cancel_requested, *, tools):
+def _chat(config, messages, timeout, cancel_requested, *, tools, emit=None, step=None):
     """Use a single request per decision. Transport failures never replay a robot tool."""
     payload = {"model": config.model, "messages": messages, "tools": tools, "stream": False}
-    reply = post_chat(config.base_url.rstrip("/") + "/chat/completions", payload,
-                      config.api_key, timeout, cancel_requested)
+    payload.update(config.options.chat_fields(config.model))
+    started = time.monotonic()
+    reply = None
+    try:
+        reply = post_chat(config.base_url.rstrip("/") + "/chat/completions", payload,
+                          config.api_key, timeout, cancel_requested, trust_env=config.options.trust_env)
+    finally:
+        if emit is not None:
+            emit({**model_result("agent", payload, started, reply), "step": step})
     try:
         choice = reply["choices"][0]
         reason = choice.get("finish_reason")
@@ -135,7 +143,8 @@ class _Run:
         self._check_cancelled()
         tools = [self.assignment.report_tool] if report_only else self.assignment.tools
         try:
-            msg = _chat(self.config, self.messages, remaining, self.cancel_requested, tools=tools)
+            msg = _chat(self.config, self.messages, remaining, self.cancel_requested, tools=tools,
+                        emit=self.emit, step=step)
         except IncompleteReply as exc:
             _record_message(self.archive, exc.message, step)
             raise

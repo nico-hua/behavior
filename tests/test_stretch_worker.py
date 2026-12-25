@@ -141,6 +141,30 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(self.chat.call_count, 2)
         self.assertFalse(any(body for _, body in self.paths))
 
+    def test_decision_records_usage_without_message_content(self):
+        response = reply(report())
+        response["usage"] = {"prompt_tokens_details": {"cached_tokens": 14}, "completion_tokens": 33,
+                             "prompt_tokens": 15, "total_tokens": 49,
+                             "completion_tokens_details": None, "other": "private-metadata"}
+        self.assertTrue(self.execute(response)["success"])
+        results = [e for e in self.events if e["event"] == "model_result"]
+        self.assertEqual(len(results), 1)
+        info = results[0]
+        self.assertEqual((info["component"], info["step"], info["cache_hit_tokens"], info["completion_tokens"]),
+                         ("agent", 1, 14, 33))
+        self.assertGreaterEqual(info["duration_ms"], 0)
+        self.assertEqual(info.get("total_tokens"), 49)
+        self.assertNotIn("private-metadata", str(info))
+        self.assertNotIn("choices", info)
+
+    def test_failed_model_request_records_elapsed_time(self):
+        from robot_agent.model_transport import ModelError
+        self.assertFalse(self.execute(ModelError("VLM 连接失败"))["success"])
+        results = [e for e in self.events if e["event"] == "model_result"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "failed")
+        self.assertGreaterEqual(results[0]["duration_ms"], 0)
+
     def test_invalid_foreign_or_multiple_reports_cannot_end_in_success_or_move(self):
         for calls in [(report(task_id="stale"),), (report(success=1),), (report(success=False),),
                       (report(success=True, failure_reason="失败"),), (report(robot_id="right"),),
@@ -210,7 +234,7 @@ class WorkerTests(unittest.TestCase):
     def test_two_workers_do_not_share_task_ids_or_observations(self):
         barrier = threading.Barrier(2, timeout=5)
 
-        def provider(url, payload, key, timeout, cancel_requested):
+        def provider(url, payload, key, timeout, cancel_requested, *, trust_env):
             barrier.wait()
             schema = next(t["function"]["parameters"] for t in payload["tools"]
                           if t["function"]["name"] == REPORT)

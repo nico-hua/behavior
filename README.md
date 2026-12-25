@@ -19,9 +19,34 @@
 
 两组配置可以使用不同厂商。地址保留服务要求的版本前缀，程序会追加 `/chat/completions`。中心模型需要根据任务和场景状态生成 JSON 任务图。机器人模型需要支持图像输入和工具调用，执行时会收到相机画面和动作反馈。
 
-同名进程环境变量优先于文件。指定 `--env-file /path/to/settings.env` 后，两组模型和公共启动参数都从该文件读取，不再叠加根目录的 `.env`。仅在希望中心复用机器人模型时添加 `--planner-use-vlm`，它会覆盖中心的接口地址、模型名和密钥选择。
+同名进程环境变量优先于文件。指定 `--env-file /path/to/settings.env` 后，两组模型和公共启动参数都从该文件读取，不再叠加根目录的 `.env`。`--planner-use-vlm` 仅让中心复用机器人的接口地址、模型名和密钥，两端仍独立配置代理和思考模式。
 
-服务在启动时读取配置。修改后请等任务结束，停止并重新启动服务。通过 `/health` 的 `planner_configured` 和 `agent_configured` 检查两组配置是否加载。启动本身不会发起推理请求。
+### 代理和思考模式
+
+两端默认直连并关闭思考。以下六项未填写或留空时使用表中的默认值。
+
+| 中心规划器 | 机器人 Agent | 默认值 | 可选行为 |
+| --- | --- | --- | --- |
+| `PLANNER_TRUST_ENV` | `VLM_TRUST_ENV` | `false` | `true` 让模型客户端读取控制器进程的代理、`NO_PROXY` 和 CA 证书环境变量 |
+| `PLANNER_THINKING` | `VLM_THINKING` | `disabled` | `enabled` 开启思考，`auto` 省略思考相关参数，沿用模型服务默认值 |
+| `PLANNER_REASONING_EFFORT` | `VLM_REASONING_EFFORT` | `low` | 可选 `low`、`high`、`max`，仅对开启思考的 DeepSeek 请求生效 |
+
+例如，两端都使用 `deepseek-flash` 时，以下 `.env` 示例只为中心开启低强度思考，机器人保持关闭。保留已有地址和密钥。
+
+```dotenv
+PLANNER_TRUST_ENV=false
+PLANNER_THINKING=enabled
+PLANNER_REASONING_EFFORT=low
+
+VLM_TRUST_ENV=false
+VLM_THINKING=disabled
+```
+
+DeepSeek 使用 `thinking.type`，Qwen 使用 `enable_thinking`。未识别的模型不会收到厂商专用参数。切换到不支持思考开关的接口时，可将对应的 `*_THINKING` 设为 `auto`。
+
+如需代理，在启动服务的 Linux 终端中导出 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY` 等变量，并将对应的 `*_TRUST_ENV` 设为 `true`。只在仓库 `.env` 中填写代理地址不会将它导出到控制器进程。
+
+服务在启动时读取配置。修改后请等任务结束，停止并重新启动服务。`/health` 的 `planner_configured` 和 `agent_configured` 只表示已加载模型配置。启动本身不会发起推理请求。查看[模型调用事件](docs/api.md#model-result)可对比规划和机器人决策耗时，连通性排查见[机器人 Agent 手册](docs/robot-agent.md#模型请求排查)。
 
 ## 公共启动参数
 
@@ -57,7 +82,9 @@ bash behavior.sh status
 curl -sS http://127.0.0.1:18080/health
 ```
 
-`check` 校验场景并在输出的 `launch` 中列出启动参数，不启动 GPU。前台运行可用 `python -m behavior_runtime serve` 加相同参数。默认场景是 [单机 Rs_int](configs/scenes/rs_int.yaml)。双机样例使用 [rs_int_dual.yaml](configs/scenes/rs_int_dual.yaml)。运行环境包含 Python 3.11、OmniGibson 3.9.1、Isaac Sim 5.1 和所需资产。[requirements.txt](requirements.txt) 只列出控制端依赖。脚本还用到 Linux 的 flock、/proc 和支持 pidfd 的系统 Python 3。
+`check` 校验场景并在 `launch` 中列出下次启动参数。`model_options.planner` 和 `model_options.agent` 分别显示两端选定的 `trust_env`、`thinking` 和 `reasoning_effort`，不输出密钥。检查过程不会启动 GPU 或调用模型。
+
+前台运行可用 `python -m behavior_runtime serve` 加相同参数。默认场景是 [单机 Rs_int](configs/scenes/rs_int.yaml)。双机样例使用 [rs_int_dual.yaml](configs/scenes/rs_int_dual.yaml)。运行环境包含 Python 3.11、OmniGibson 3.9.1、Isaac Sim 5.1 和所需资产。[requirements.txt](requirements.txt) 只列出控制端依赖。脚本还用到 Linux 的 flock、/proc 和支持 pidfd 的系统 Python 3。
 
 - `status` 表示进程是否在运行。初次加载需要等待，`/health` 的 `simulation_ready` 表示仿真就绪，`ready` 表示可以接收新的执行请求，`active_task_id` 标识当前任务。
 - `bash behavior.sh stop` 请求中心停止，中心会取消正在执行的任务并回收它启动的仿真。等待 `status` 显示停止后再切换配置。重复 `start` 不会替换现有实例。日志见 `runtime/behavior.log` 和 `records/sessions/<session>/console.log`。
@@ -154,7 +181,9 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 
 [拓扑调度器](central_planner/fleet_scheduler.py) 校验节点、机器人和依赖关系。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](robot_agent/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
 
-默认归档根目录为 `records/`，可用 `--records` 指定。
+通过 `GET /tasks/{id}` 查看[模型用量](docs/api.md#model-usage)。`model_usage.total` 包含中心规划和机器人执行，`planner` 和 `agent` 分别统计两者，`robots` 按机器人分组。点击控制台里的任务图节点可核对该节点的模型调用步数和 Token 消耗。每一步对应一次模型请求，包括生成最终上报的请求。
+
+默认归档根目录为 `records/`，可用 `--records` 指定。任务和子任务各自的 `result.json` 均保存 `model_usage`。
 
 | 位置                                    | 内容                                                                                                            |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |

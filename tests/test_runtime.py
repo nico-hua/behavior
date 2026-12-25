@@ -1,4 +1,5 @@
 """Real FastAPI lifespan, model client, scheduler and filesystem with disposable transports."""
+import asyncio
 import json
 import sqlite3
 import tempfile
@@ -49,7 +50,9 @@ class RuntimeTests(unittest.TestCase):
         def plan(request):
             prompt = json.loads(request.content)["messages"][1]["content"]
             self.context = json.loads(prompt)
-            return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+            return httpx.Response(200, json={"usage": {"prompt_tokens": 32, "completion_tokens": 13,
+                "prompt_cache_hit_tokens": 8, "completion_tokens_details": {"reasoning_tokens": 4}},
+                "choices": [{"finish_reason": "stop",
                 "message": {"content": json.dumps({"tasks": self.nodes}), "reasoning_content": "secret-thought"}}]})
         self.planner = Planner("http://planner", "example", "private-key", transport=httpx.MockTransport(plan))
 
@@ -98,7 +101,16 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(len(self.tasks), 1)
             self.assertEqual(result["tasks"]["first"]["task_id"], self.tasks[0]["task_id"])
             self.assertIn("brown_table", str(self.context["scene"]["objects"][1]["on"]))
-            self.assertTrue(client.get(url + "/events").json()["events"])
+            metrics = [e for e in client.get(url + "/events").json()["events"] if e["event"] == "model_result"]
+            self.assertEqual(len(metrics), 1)
+            info = metrics[0]
+            self.assertEqual((info["component"], info["model"], info["status"]), ("planner", "example", "succeeded"))
+            self.assertEqual((info["prompt_tokens"], info["completion_tokens"], info["reasoning_tokens"],
+                              info["cache_hit_tokens"]), (32, 13, 4, 8))
+            self.assertGreaterEqual(info["duration_ms"], 0)
+            self.assertNotIn("secret-thought", str(info))
+            self.assertEqual(info.get("total_tokens"), 45)
+            self.assertEqual(result["model_usage"]["planner"]["total_tokens"], 45)
             self.assertEqual(client.get("/tasks").json()["runs"][0]["id"], result["id"])
         with self.client() as client:
             self.assertEqual(client.get(url).json(), result)
@@ -114,7 +126,13 @@ class RuntimeTests(unittest.TestCase):
     def test_no_dispatch_when_incompatible_or_planning_only(self):
         with self.client() as client:
             url = self.submit(client, plan_only=True)
-            self.assertEqual(self.finish(client, url)["status"], "planned")
+            planned = self.finish(client, url)
+            self.assertEqual(planned["status"], "planned")
+            self.assertIn("model_usage", planned)
+            usage = planned["model_usage"]
+            self.assertEqual(usage["agent"]["calls"], 0)
+            self.assertEqual(usage["agent"]["total_tokens"], 0)
+            self.assertEqual(usage["total"], usage["planner"])
             self.nodes[0]["robot_id"] = "unknown"
             result = self.finish(client, self.submit(client))
             self.assertEqual(result["status"], "failed")
@@ -140,16 +158,83 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(self.finish(client, url)["status"], "cancelled")
             self.assertEqual(client.post(url + "/cancel").status_code, 409)
 
+    def test_cancel_during_planning_counts_request_without_inventing_tokens(self):
+        started = threading.Event()
+
+        async def pending(request):
+            started.set()
+            await asyncio.sleep(10)
+            raise AssertionError("cancel should interrupt the request")
+
+        self.planner.transport = httpx.MockTransport(pending)
+        with self.client() as client:
+            url = self.submit(client)
+            self.assertTrue(started.wait(3))
+            self.assertEqual(client.post(url + "/cancel").status_code, 202)
+            result = self.finish(client, url)
+            self.assertEqual(result["status"], "cancelled")
+            self.assertIn("model_usage", result)
+            usage = result["model_usage"]["planner"]
+            self.assertEqual((usage["calls"], usage["missing_usage_calls"]), (1, 1))
+            self.assertIsNone(usage["total_tokens"])
+
     def test_crash_recovery_never_replays(self):
         store = Store(self.root)
         run = store.create("test", False)
         run.update(status="running", session="test", tasks={"x":{"task_id":"a"*32,
                    "robot_id":"robot_1","status":"running"}})
         store.save(run)
+        store.emit(run["id"], {"event": "model_result", "status": "succeeded", "component": "agent",
+                               "duration_ms": 120, "total_tokens": 22}, "a"*32, "robot_1")
         store.close()
         with self.client() as client:
             old = client.get("/tasks/" + run["id"]).json()
             self.assertEqual(old["status"], "interrupted")
             self.assertEqual(old["tasks"]["x"]["status"], "unknown")
+            self.assertIn("model_usage", old)
+            self.assertEqual(old["model_usage"]["agent"]["total_tokens"], 22)
             self.assertFalse(client.get("/health").json()["ready"])
             self.assertFalse(self.tasks)
+
+    def test_multiple_model_steps_roll_up_by_assignment_and_robot(self):
+        with closing(Store(self.root)) as store:
+            run = store.create("observe", False)
+            uid = run["id"]
+            run["status"] = "running"
+            for name, rid in (("first", "left"), ("second", "right"), ("last", "left")):
+                run["tasks"][name] = {"task_id": name, "robot_id": rid, "status": "running"}
+            store.save(run)
+
+            def record(task_id, robot, ms, **counts):
+                store.emit(uid, {"event": "model_result", "component": "agent" if robot else "planner",
+                                 "duration_ms": ms, "status": "succeeded", **counts}, task_id, robot)
+
+            record(None, None, 90, total_tokens=105)
+            record("first", "left", 40, total_tokens=60, prompt_tokens=55, completion_tokens=5,
+                   cache_hit_tokens=20, reasoning_tokens=1)
+            record("second", "right", 20, total_tokens=10)
+            store.emit(uid, {"event": "tool_call", "step": 1}, "first", "left")
+            record("first", "left", 25, total_tokens=12)
+            record("last", "left", 9, status="failed")
+            live = store.get(uid)
+            self.assertIn("model_usage", live)
+            self.assertEqual(live["model_usage"]["agent"]["calls"], 4)
+            run["status"] = "failed"
+            for key, row in run["tasks"].items():
+                row["status"] = "failed" if key == "last" else "succeeded"
+            store.save(run)
+            result = store.get(uid)
+            folder = store.directory(uid)
+            self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+            self.assertEqual(result["model_usage"], live["model_usage"])
+            totals = result["model_usage"]
+            self.assertEqual((totals["total"]["calls"], totals["total"]["total_tokens"]), (5, 187))
+            self.assertEqual((totals["agent"]["total_tokens"], totals["agent"]["duration_ms"]), (82, 94))
+            self.assertEqual((totals["agent"]["missing_usage_calls"], totals["agent"]["failed_calls"]), (1, 1))
+            self.assertEqual(totals["robots"]["right"]["calls"], 1)
+            self.assertEqual(totals["robots"]["left"]["calls"], 3)
+            self.assertEqual(totals["robots"]["left"]["total_tokens"], 72)
+            self.assertIsNone(result["tasks"]["last"]["model_usage"]["total_tokens"])
+            first = json.loads((folder / "tasks/first/result.json").read_text())["model_usage"]
+            self.assertEqual(first, result["tasks"]["first"]["model_usage"])
+            self.assertEqual((first["calls"], first["total_tokens"], first["duration_ms"]), (2, 72, 65))

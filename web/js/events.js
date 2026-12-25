@@ -49,6 +49,15 @@ function describe(event, args) {
     case "model_call":
       title = "请求模型决策";
       break;
+    case "model_result": {
+      title = "模型请求 · " + event.model + " · " + (event.duration_ms / 1000).toFixed(2) + " 秒";
+      const counts = [["输入", event.prompt_tokens], ["输出", event.completion_tokens],
+        ["思考", event.reasoning_tokens], ["缓存命中", event.cache_hit_tokens]]
+        .filter(([, count]) => Number.isFinite(count))
+        .map(([label, count]) => label + " " + count);
+      if (counts.length) note = counts.join(" · ") + " Token";
+      break;
+    }
     case "tool_call":
     case "tool_result": {
       const target = [args?.object, args?.target].filter(Boolean).join(" → ");
@@ -106,7 +115,7 @@ function timeline(events, nodeId, debug) {
   const ordered = events.filter(e => nodeId == null || e.node_id === nodeId)
     .sort((a, b) => a.seq - b.seq);
   for (const event of ordered) {
-    if (!debug && (event.event === "model_call" ||
+    if (!debug && (event.event === "model_call" || event.event === "model_result" ||
         (event.event === "observation" && !Object.keys(event.errors || {}).length))) continue;
     let args = event.arguments;
     const assignment = event.task_id ?? event.node_id ?? event.robot_id;

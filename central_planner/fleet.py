@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import Field, model_validator
 
+from model_options import ModelOptions
 from .fleet_scheduler import execute
 from .models import ID, Record, Text
 
@@ -59,7 +60,8 @@ class Planner:
     """One OpenAI-compatible chat request per instruction."""
 
     def __init__(self, base_url: str, model: str, api_key: str, timeout: float = 90,
-                 json_mode: bool = False, *, transport: httpx.AsyncBaseTransport | None = None):
+                 json_mode: bool = False, *, options: ModelOptions = ModelOptions(),
+                 transport: httpx.AsyncBaseTransport | None = None):
         url = urlsplit(base_url)
         if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
                 or url.query or url.fragment or url.path.rstrip("/").endswith("/chat/completions")):
@@ -68,6 +70,7 @@ class Planner:
             raise ValueError("中心模型名称不能为空，超时必须为正数")
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model, self.timeout, self.json_mode = model, timeout, json_mode
+        self.options = options
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.transport = transport
 
@@ -79,11 +82,13 @@ class Planner:
         content = json.dumps({**context, "instruction": instruction}, ensure_ascii=False, allow_nan=False)
         payload = {"model": self.model, "stream": False, "messages": [
             {"role": "system", "content": prompt}, {"role": "user", "content": content}]}
+        payload.update(self.options.chat_fields(self.model))
         if self.json_mode:
             payload["response_format"] = {"type": "json_object"}
         record("prompt", payload)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport, trust_env=False) as client:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport,
+                                         trust_env=self.options.trust_env) as client:
                 response = await client.post(self.url, headers=self.headers, json=payload)
                 response.raise_for_status()
         except httpx.HTTPStatusError as exc:

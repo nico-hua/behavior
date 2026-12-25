@@ -12,6 +12,41 @@ const validId = id => /^[a-f0-9]{32}$/.test(id);
 const explain = error => error === "missing_report" ? "机器人未上报执行结果（missing_report）" : error;
 const hashId = () => new URLSearchParams(location.hash.slice(1)).get("task");
 
+const count = n => Number.isFinite(n) ? n.toLocaleString("zh-CN") : "—";
+function usageTotal(usage) {
+  const tokens = usage.total_tokens == null ? "Token 未返回" :
+    (usage.missing_usage_calls ? "已知 " : "") + count(usage.total_tokens) + " Token";
+  return [count(usage.calls) + " 次调用", tokens, "累计 " + (usage.duration_ms / 1000).toFixed(2) + " 秒"].join(" · ");
+}
+
+function usageRow(label, usage) {
+  const row = element("div", "", "usage-row");
+  const title = element("div", "", "row");
+  title.append(element("b", label), element("span", usageTotal(usage)));
+  const details = ["输入 " + count(usage.prompt_tokens), "输出 " + count(usage.completion_tokens),
+    "思考 " + count(usage.reasoning_tokens), "缓存命中 " + count(usage.cache_hit_tokens)];
+  if (usage.failed_calls) details.push(usage.failed_calls + " 次请求失败");
+  if (usage.missing_usage_calls) details.push(usage.missing_usage_calls + " 次未返回总用量");
+  row.append(title, element("div", details.join(" · "), "small"));
+  return row;
+}
+
+function modelUsage(run) {
+  const box = $("model-usage");
+  const usage = run.model_usage;
+  box.hidden = !usage?.total;
+  if (box.hidden) return;
+  const key = JSON.stringify(usage);
+  if (box.dataset.run !== run.id) box.open = false;
+  if (box.dataset.key === key && box.dataset.run === run.id) return;
+  box.dataset.run = run.id;
+  box.dataset.key = key;
+  $("usage-total").textContent = usageTotal(usage.total);
+  const rows = [["整条任务", usage.total], ["中心规划", usage.planner], ["机器人执行", usage.agent],
+    ...Object.entries(usage.robots || {})];
+  $("usage-rows").replaceChildren(...rows.filter(([, stats]) => stats).map(([label, stats]) => usageRow(label, stats)));
+}
+
 export function createTasks(refreshHealth, fillInstruction) {
   let selected = null, historyRows = [];
   const dialog = $("history-dialog");
@@ -38,6 +73,7 @@ export function createTasks(refreshHealth, fillInstruction) {
     if (node.depends_on?.length) target.append(element("p", "前置节点  " + node.depends_on.join("、"), "muted"));
     if (row?.summary) target.append(element("p", row.summary));
     if (row?.failure_reason) target.append(element("p", explain(row.failure_reason), "alert"));
+    if (row?.model_usage) target.append(usageRow("本节点模型用量", row.model_usage));
     if (row?.task_id) target.append(element("code", "子任务 ID  " + row.task_id));
   }
   function reports(run, steps) {
@@ -76,6 +112,7 @@ export function createTasks(refreshHealth, fillInstruction) {
     $("run-start").textContent = localTime(run.started_at);
     $("duration").textContent = duration(run.started_at, run.ended_at);
     message("run-error", explain(run.error));
+    modelUsage(run);
     const steps = run.plan?.tasks || [];
     const total = steps.length;
     $("progress").textContent = run.status === "planned" ? total + " 个节点 · 未派发，执行时将重新规划" :

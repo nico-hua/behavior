@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import asdict
 from ipaddress import ip_address
 import json
 import os
@@ -22,6 +23,7 @@ from .config import DEFAULT_SCENE, load_scene
 from .sim.streaming_config import stream_address
 from robot_agent.config import AgentConfig, DEFAULT_ENV_FILE, read_env
 from central_planner.fleet import Planner
+from model_options import ModelOptions
 
 
 def port(text):
@@ -106,16 +108,18 @@ def load_models(path, *, planner_use_vlm=False):
 
 def _models_from_values(data, *, planner_use_vlm):
     vlm = AgentConfig.from_values(data)
+    options = ModelOptions.from_values(data, "PLANNER")
     if planner_use_vlm:
         if not vlm.configured:
             raise ValueError("--planner-use-vlm requires a configured VLM")
-        return vlm, Planner(vlm.base_url, vlm.model, vlm.api_key), vlm.api_key
-    url = data.get("PLANNER_BASE_URL", "").strip()
-    model = data.get("PLANNER_MODEL", "").strip()
+        url, model, key = vlm.base_url, vlm.model, vlm.api_key
+    else:
+        url = data.get("PLANNER_BASE_URL", "").strip()
+        model = data.get("PLANNER_MODEL", "").strip()
+        key = data.get("PLANNER_API_KEY", "").strip()
     if not (url and model):
         return vlm, None, ""
-    key = data.get("PLANNER_API_KEY", "").strip()
-    planner = Planner(url, model, key, timeout=float(data.get("PLANNER_TIMEOUT", "90")),
+    planner = Planner(url, model, key, options=options, timeout=float(data.get("PLANNER_TIMEOUT", "90")),
                       json_mode=data.get("PLANNER_JSON_MODE", "").strip().lower() in ("true", "1"))
     return vlm, planner, key
 
@@ -225,9 +229,11 @@ def main(argv=None):
     scene = load_scene(args.scene)
     launch_info = launch_summary(args)
     if args.command == "check":
+        options = {role: asdict(ModelOptions.from_values(values, prefix))
+                   for role, prefix in (("planner", "PLANNER"), ("agent", "VLM"))}
         print(json.dumps({"scene_id": scene.id, "digest": scene.digest, "objects": list(scene.objects),
                           "robots": list(scene.robots), "profiles": list(scene.profiles),
-                          "launch": launch_info}, ensure_ascii=False))
+                          "launch": launch_info, "model_options": options}, ensure_ascii=False))
         return
     print("Launch", json.dumps(launch_info), flush=True)
     asyncio.run(serve(args, scene, values))

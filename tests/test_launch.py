@@ -86,6 +86,29 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.subTest(setting=setting), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parse(["serve"])
 
+    def test_check_reports_independent_model_defaults_and_process_overrides(self):
+        self.env_file.write_text(
+            "VLM_TRUST_ENV=\nVLM_THINKING=\nPLANNER_TRUST_ENV=true\nPLANNER_THINKING=auto\n"
+            "PLANNER_REASONING_EFFORT=max\nVLM_API_KEY=private-key\n", encoding="utf-8")
+        os.environ.update(PLANNER_THINKING="ENABLED")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            main(["check"])
+        self.assertNotIn("private-key", output.getvalue())
+        self.assertEqual(json.loads(output.getvalue()).get("model_options"), {
+            "planner": {"trust_env": True, "thinking": "enabled", "reasoning_effort": "max"},
+            "agent": {"trust_env": False, "thinking": "disabled", "reasoning_effort": "low"},
+        })
+
+    def test_invalid_model_options_name_the_setting_without_exposing_values(self):
+        for prefix in ("PLANNER", "VLM"):
+            for field in ("TRUST_ENV", "THINKING", "REASONING_EFFORT"):
+                key = prefix + "_" + field
+                self.env_file.write_text(key + "=mistyped-secret\n", encoding="utf-8")
+                with self.subTest(key=key):
+                    with self.assertRaisesRegex(ValueError, key) as error:
+                        load_models(self.env_file)
+                    self.assertNotIn("mistyped-secret", str(error.exception))
+
 
 class LaunchTests(unittest.TestCase):
     def test_replayed_exit_signal_allows_child_cleanup(self):

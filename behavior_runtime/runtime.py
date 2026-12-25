@@ -8,6 +8,7 @@ import os
 import re
 import time
 
+from model_options import model_result
 from robot_agent.archive import MessageArchive
 from robot_agent.worker import VLMWorker
 from central_planner.fleet import execute
@@ -98,9 +99,22 @@ class Runtime:
         uid = run["id"]
         store = self.store
         planning = store.directory(uid) / "planning"
+        request = None
+
+        def finish_request(reply):
+            nonlocal request
+            if request is not None:
+                payload, started = request
+                request = None
+                store.emit(uid, model_result("planner", payload, started, reply))
 
         def record(key, data):
+            nonlocal request
+            if key == "model_response":
+                finish_request(data)
             write_json(planning / (key + ".json"), store.clean(data, model=True))
+            if key == "prompt":
+                request = data, time.monotonic()
 
         def update(node_id, row):
             run["tasks"][node_id] = row
@@ -118,7 +132,11 @@ class Runtime:
             run["models"] = {"planner": self.planner.model, "agent": self.config.model}
             store.record_scene(run, self.scene, snapshot)
             store.emit(uid, {"event": "planning"})
-            plan = await self.planner.generate(run["instruction"], self.scene.context(snapshot), record)
+            try:
+                plan = await self.planner.generate(run["instruction"], self.scene.context(snapshot), record)
+            finally:
+                # Cancellation can interrupt the HTTP request before a response is recorded.
+                finish_request(None)
             plan.validate_for(set(self.workers))
             validate_placements(self.scene, plan, snapshot)
             run["plan"] = plan.model_dump(exclude_none=True)

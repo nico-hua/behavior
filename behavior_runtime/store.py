@@ -10,6 +10,8 @@ import sqlite3
 from threading import RLock
 from uuid import uuid4
 
+from .model_usage import attach_usage
+
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
@@ -80,7 +82,8 @@ class Store:
     def create(self, instruction, plan_only):
         uid = uuid4().hex
         run = dict(id=uid, instruction=instruction, plan_only=plan_only, session=None, plan=None,
-                   status="planning", started_at=now(), ended_at=None, tasks={}, error=None, summary={})
+                   status="planning", started_at=now(), ended_at=None, tasks={}, error=None, summary={},
+                   model_usage=None)
         folder = self.directory(uid)
         (folder / "planning").mkdir(parents=True)
         (folder / "tasks").mkdir()
@@ -107,11 +110,21 @@ class Store:
         with self.lock, self.db:
             self.db.execute("UPDATE sessions SET quarantined=0 WHERE id=?", (session,))
 
+    def _refresh_usage(self, payload):
+        # Older archives have no model_result events. Keep their usage unknown.
+        if "model_usage" not in payload:
+            return
+        events = self.db.execute(
+            "SELECT data FROM events WHERE run_id=? AND json_extract(data, '$.event')='model_result' ORDER BY seq",
+            (payload["id"],))
+        attach_usage(payload, (json.loads(data) for data, in events))
+
     def save(self, run, node_id=None):
         uid = run["id"]
         run["summary"] = dict(Counter(row["status"] for row in run["tasks"].values()))
         payload = self.clean(run)
         with self.lock, self.db:
+            self._refresh_usage(payload)
             if run["session"] and "unknown" in run["summary"]:
                 self.db.execute("INSERT INTO sessions(id,quarantined) VALUES(?,1) "
                                 "ON CONFLICT(id) DO UPDATE SET quarantined=1", (run["session"],))
@@ -131,7 +144,10 @@ class Store:
     def get(self, uid):
         with self.lock:
             record = self.db.execute("SELECT data FROM runs WHERE id=?", (uid,)).fetchone()
-        return json.loads(record[0]) if record else None
+            run = json.loads(record[0]) if record else None
+            if run and not run["ended_at"]:
+                self._refresh_usage(run)
+            return run
 
     def recent(self, limit, *, details=False):
         columns = "data" if details else "id,started_at,status"

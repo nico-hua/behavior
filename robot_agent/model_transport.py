@@ -9,11 +9,11 @@ class ModelError(RuntimeError):
     pass
 
 
-async def _post(url, payload, api_key, timeout, cancel_requested):
+async def _post(url, payload, api_key, timeout, cancel_requested, *, trust_env):
     deadline = asyncio.get_running_loop().time() + timeout
     if cancel_requested():
         raise ModelError("任务已取消。")
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=trust_env) as client:
         request = asyncio.create_task(client.post(
             url, json=payload, headers={"Authorization": "Bearer " + api_key},
         ))
@@ -35,10 +35,10 @@ async def _post(url, payload, api_key, timeout, cancel_requested):
     return response.json()
 
 
-def post_chat(url, payload, api_key, timeout, cancel_requested):
+def post_chat(url, payload, api_key, timeout, cancel_requested, *, trust_env=False):
     """Run in the task worker and close the in-flight connection upon cancellation."""
     try:
-        return asyncio.run(_post(url, payload, api_key, timeout, cancel_requested))
+        return asyncio.run(_post(url, payload, api_key, timeout, cancel_requested, trust_env=trust_env))
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         hint = {400: "检查模型的图像、工具与消息格式支持", 401: "检查 API key 和地域",

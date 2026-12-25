@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from model_options import ModelOptions
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENV_FILE = ROOT / ".env"
 
@@ -49,6 +51,7 @@ class AgentConfig:
     api_key: str = field(repr=False)
     max_steps: int = 24
     task_timeout: int = 600
+    options: ModelOptions = field(default_factory=ModelOptions)
 
     @property
     def configured(self):
@@ -67,4 +70,5 @@ class AgentConfig:
                    model=values.get("VLM_MODEL", "qwen4-max").strip(),
                    api_key=values.get("VLM_API_KEY", "").strip(),
                    max_steps=integer(values, "AGENT_MAX_STEPS", 24, 1, 200),
-                   task_timeout=integer(values, "AGENT_TASK_TIMEOUT", 600, 1, 7200))
+                   task_timeout=integer(values, "AGENT_TASK_TIMEOUT", 600, 1, 7200),
+                   options=ModelOptions.from_values(values, "VLM"))

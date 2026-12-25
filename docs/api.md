@@ -41,7 +41,7 @@ curl -fsS "$API/health" | jq .
 | `POST /tasks`             | 提交一条指令，可选择仅规划           | 202      |
 | `GET /tasks`              | 查询近期任务，可选 `details=true` 返回摘要 | 200      |
 | `GET /tasks/{id}`         | 查看 DAG、节点状态和最终结果         | 200      |
-| `GET /tasks/{id}/events`  | 分页查询调度、工具调用和上报事件     | 200      |
+| `GET /tasks/{id}/events`  | 分页查询调度、模型请求、工具调用和上报事件 | 200 |
 | `POST /tasks/{id}/cancel` | 请求取消当前任务                     | 202      |
 | `GET /scene`              | 查看物体位置、关系、机器人和场景会话 | 200      |
 | `GET /scene/overview.jpg` | 读取当前会话的全景 JPEG              | 200      |
@@ -109,6 +109,37 @@ curl -fsS "$API/tasks/$ID" | jq '.tasks | to_entries[] |
 
 `plan.tasks[]` 中的 `id` 是图内节点名，`depends_on` 为直接前置节点名。顶层 `tasks` 按节点名索引，节点内的 `task_id` 用于机器人上报和轨迹关联。查询、取消整条指令始终使用 **提交时的 `$ID`**。
 
+<a id="model-usage"></a>
+
+**查看调用步数与 Token 汇总**　`GET /tasks/{id}` 和 `records/runs/$ID/result.json` 使用相同的 `model_usage` 结构。中心规划的用量只计入全任务合计和规划器小计。
+
+```bash
+# planner 为中心规划，agent 为机器人执行合计，robots 按机器人分组，total 包含规划和执行
+curl -fsS "$API/tasks/$ID" | jq '.model_usage'
+
+# 同一台机器人执行多个节点时，可按节点逐一核对
+curl -fsS "$API/tasks/$ID" | jq '.tasks | to_entries[] |
+  {node: .key, robot_id: .value.robot_id, task_id: .value.task_id, usage: .value.model_usage}'
+
+# 离线查看 robot_1 的统计及每个已归档的子任务
+jq '.model_usage.robots["robot_1"]' "records/runs/$ID/result.json"
+for file in "records/runs/$ID/tasks/"*/result.json; do
+  if [ -f "$file" ]; then jq '{task_id,robot_id,model_usage}' "$file"; fi
+done
+```
+
+`model_usage.planner`、`model_usage.agent`、`model_usage.robots[robot_id]` 和 `model_usage.total` 使用下表中的统计字段。单个节点的 `tasks[节点名].model_usage` 也保存在 `records/runs/$ID/tasks/<task_id>/result.json` 的 `model_usage` 中。
+
+| 字段 | 统计口径 |
+| --- | --- |
+| `calls`、`failed_calls` | 实际发起的模型请求总步数及其中失败的次数。总步数包括生成最终上报的请求、失败请求和取消前已发起的请求。一次模型决策可能不执行物理动作，工具调用次数应另查事件 |
+| `duration_ms` | 请求耗时累加值，单位毫秒。并行请求的计时有重叠，合计可能超过任务实际用时 |
+| `prompt_tokens`、`completion_tokens`、`total_tokens` | 输入、输出和总 Token 数。每次请求优先取服务商的总数，若缺失且输入和输出均已知，则取两者之和 |
+| `reasoning_tokens`、`cache_hit_tokens` | 思考 Token 属于输出，缓存命中 Token 属于输入，两者都不再加到总数中 |
+| `missing_usage_calls` | 缺少总 Token 数且无法从输入和输出推算的请求次数。大于零时，已知总量只覆盖部分请求 |
+
+各用量字段只累加有数据的请求。若已有请求但某字段始终缺失，该字段为 `null`。零次调用时 `total_tokens` 为 `0`。仅规划的任务可只查 `.model_usage.planner`，每次请求的详细信息见[模型调用事件](#model-result)。
+
 ### 2.3 持续跟踪到终态
 
 ```bash
@@ -148,6 +179,22 @@ fi
 ```
 
 默认归档路径为 `records/runs/$ID/`。计划见 `planning/dag.json`，最终结果见 `result.json`。执行过物理动作的节点可在 `tasks/<task_id>/simulation/trajectory.jsonl` 查看轨迹。
+
+<a id="model-result"></a>
+
+**查询模型耗时与用量**　用任务 ID 查询 `model_result` 事件。以下命令筛选前 1000 条事件，更多记录可按上文的 `after` 继续分页。
+
+```bash
+curl -fsS "$API/tasks/$ID/events?limit=1000" |
+  jq '.events[] | select(.event == "model_result") |
+    {component,model,robot_id,task_id,step,status,thinking,duration_ms,
+     prompt_tokens,completion_tokens,total_tokens,reasoning_tokens,cache_hit_tokens}'
+```
+
+- `component=planner` 表示中心规划请求，`component=agent` 表示机器人决策请求。后者可用 `robot_id`、`task_id` 和 `step` 定位到某个子任务的某一轮。
+- `model` 为模型名，`duration_ms` 为该次请求耗时（毫秒）。`status` 的 `succeeded` 或 `failed` 只表示是否收到了带有模型候选结果的响应。DAG 校验、工具执行和最终任务结果请查 `GET /tasks/{id}`。
+- `thinking` 按请求实际发送的参数记录。显式关闭或开启时分别为 `disabled`、`enabled`。未发送思考开关时为 `auto`，包括未识别的模型。此时由服务商决定是否思考。
+- `total_tokens` 优先取服务商返回值，缺失时用 `prompt_tokens` 加 `completion_tokens`。若缺少输入或输出且服务商未给出总数，则总量未知。其余可选用量字段及统计口径见[调用步数与 Token 汇总](#model-usage)。
 
 **高架接力示例**  先确认 `GET /health` 的 `scene_id` 为 `high_shelf_transfer`，水瓶在高架上。下面的指令会真实执行。
 

@@ -74,6 +74,11 @@
               <button class="plain" id="reuse">填回指令</button>
             </div>
             <div id="run-error" class="alert" role="alert" hidden></div>
+            <details id="model-usage" hidden>
+              <summary>模型用量 <span id="usage-total"></span></summary>
+              <div id="usage-rows"></div>
+              <p class="small">耗时为各次请求之和，包含并行请求。思考计入输出，缓存命中计入输入。横线表示未返回。</p>
+            </details>
             <div class="row subhead"><h3>任务依赖图</h3><span class="small" id="progress"></span></div>
             <div id="dag"></div>
             <div id="node" hidden></div>

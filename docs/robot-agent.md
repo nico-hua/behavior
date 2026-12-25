@@ -50,3 +50,8 @@
 ## 运行入口
 
 单机和多机统一使用仓库根目录的 [behavior.sh](../behavior.sh)。旧单机脚本和独立 Agent HTTP 服务已移除。仓库根目录的 `.env` 通过 `PLANNER_*` 配置中心规划器，通过 `VLM_*` 配置所有型号共享的机器人模型。修改后需重启服务，详见[模型配置](../README.md#模型配置)。历史归档保留原位。新任务的消息和仿真轨迹按 [README](../README.md#调度和追溯) 中的目录保存。
+
+## 模型请求排查
+
+- 规划成功但机器人报 `VLM 连接失败（ConnectError）` 时，先核对 `VLM_BASE_URL` 和 `VLM_TRUST_ENV`。两端默认直连。若机器人单独启用环境代理，检查启动控制器的终端是否导出了可用的代理地址，以及 `NO_PROXY` 是否包含需要直连的域名。
+- 规划耗时较长时，查看 `records/runs/<run_id>/planning/prompt.json` 中实际发送的思考参数，以及 `model_response.json` 的 `usage.completion_tokens_details.reasoning_tokens`（模型服务提供时）。`PLANNER_THINKING=auto` 会沿用服务默认值，服务可能默认开启思考。需要关闭时设为 `disabled`。调整机器人每轮决策则使用 `VLM_THINKING`。
