@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,11 +10,18 @@ TWO = ROOT / "configs/scenes/rs_int_dual.yaml"
 
 
 class SceneTests(unittest.TestCase):
-    def test_original_layout(self):
+    def test_single_stretch_scene(self):
         from behavior_runtime.config import load_scene
         scene = load_scene(ONE)
-        legacy = ROOT / "stretch_vlm_agent/robot/scene.json"
-        self.assertEqual(scene.og_config(), json.loads(legacy.read_bytes()))
+        config = scene.og_config()
+        self.assertEqual(config["scene"]["scene_model"], "Rs_int")
+        self.assertEqual([item["name"] for item in config["objects"]], list(scene.objects))
+        robot, = config["robots"]
+        self.assertEqual(robot["model"], "stretch")
+        self.assertEqual(robot["name"], "robot_1")
+        self.assertEqual(robot["position"], [-.85, 0., .02])
+        self.assertEqual(robot["orientation"], [0., 0., 0., 1.])
+        self.assertEqual(config["env"]["action_frequency"], 30)
         self.assertEqual(scene.by_role("graspable"), ["can", "water_bottle"])
         self.assertEqual(set(scene.by_role("surface")), {"blue_table", "brown_table"})
         self.assertEqual(len(scene.profiles["stretch"]["skills"]), 11)

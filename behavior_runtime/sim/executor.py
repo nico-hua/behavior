@@ -1,0 +1,208 @@
+"""Drive a robot adapter, notify public monitors and append a local diagnostic JSONL record."""
+
+import json
+import math
+import time
+import uuid
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+_PUBLIC_FIELDS = ("phase", "arm_joint_positions", "gripper_joint_positions",
+                  "base_command", "gripper_command")
+_MONITOR_CONTEXT_FIELDS = (
+    "skill_id", "skill", "target", "object_id", "robot_id", "status",
+    "start_time", "end_time", "steps", "start_step", "end_step", "phase", "error_type",
+)
+_SAMPLE_INTERVAL = 25
+
+
+class _SkillCancelled(Exception):
+    pass
+
+
+def _monitor_context(ctx):
+    return {key: ctx[key] for key in _MONITOR_CONTEXT_FIELDS}
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _json_copy(value):
+    return json.loads(json.dumps(value, allow_nan=False))
+
+
+class RobotSkillExecutor:
+    """Drive one skill on the shared simulation clock and notify read-only observers.
+
+    The adapter yields one command per tick and exposes a
+    monotonically increasing step_count. Its generator may return public API
+    metadata. Wall-clock deadlines are checked across synchronous adapter calls.
+    The caller and local event_path retain backend diagnostics. Live monitors receive
+    request identifiers, timing, status, error type and public observations.
+    """
+
+    def __init__(self, adapter, event_path: Path, monitors=(), max_steps=600, timeout_s=120,
+                 cancel_requested=None, event_context=None):
+        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 0:
+            raise ValueError("max_steps must be a nonnegative integer")
+        if (isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float))
+                or not math.isfinite(timeout_s) or timeout_s < 0):
+            raise ValueError("timeout_s must be finite and nonnegative")
+        self.adapter = adapter
+        self.event_path = Path(event_path)
+        self.event_path.parent.mkdir(parents=True, exist_ok=True)
+        self.monitors = tuple(monitors)
+        self.max_steps = max_steps
+        self.timeout_s = timeout_s
+        self.cancel_requested = cancel_requested
+        self.event_context = event_context or {}
+
+    def control_steps(self, step):
+        """FleetAPI validates the configured schema before queuing a request."""
+        arguments = dict(step)
+        skill = arguments.pop("skill")
+        target = arguments.get("target", arguments or None)
+        object_id = arguments.get("object")
+        if skill == "pick":
+            object_id = target  # Keep the existing grasp event format for replay.
+        return (yield from self._execute(skill, arguments, target, object_id))
+
+    def _event(self, ctx, **details):
+        event = {**self.event_context, "record_scope": "local_diagnostics", "timestamp": _utc_now(),
+                 "event": ctx["status"], **ctx, **details}
+        line = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        with self.event_path.open("a", encoding="utf-8") as stream:
+            stream.write(line + "\n")
+
+    def _notify(self, hook, errors, ctx, *payload):
+        public_ctx = _monitor_context(ctx)
+        for monitor in self.monitors:
+            try:
+                callback = getattr(monitor, hook, None)
+                if callback is not None:
+                    callback(deepcopy(public_ctx), *(deepcopy(item) for item in payload))
+            except Exception as exc:
+                errors.append({"monitor": type(monitor).__name__, "hook": hook,
+                               "error_type": type(exc).__name__, "error_message": str(exc)})
+
+    def _phase(self):
+        phase = getattr(self.adapter, "phase", None)
+        return phase if isinstance(phase, str) else None
+
+    def _public_observation(self, raw):
+        if not isinstance(raw, dict):
+            raise TypeError("The adapter must return a public observation dictionary")
+        observation = {key: raw[key] for key in _PUBLIC_FIELDS if key in raw}
+        observation["step"] = self.adapter.step_count
+        if observation.get("phase") is None:
+            observation["phase"] = self._phase()
+        return _json_copy(observation)
+
+    def _check_time(self, deadline):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Skill exceeded its wall-clock budget of {self.timeout_s} seconds")
+
+    def _execute(self, skill, arguments, target, object_id):
+        start_step = self.adapter.step_count
+        deadline = time.monotonic() + self.timeout_s
+        ctx = {
+            "skill_id": uuid.uuid4().hex, "skill": skill, "target": target,
+            "object_id": object_id, "robot_id": self.adapter.robot_id,
+            "status": "SKILL_STARTED", "start_time": _utc_now(), "end_time": None,
+            "steps": 0, "start_step": start_step, "end_step": start_step,
+            "phase": None, "api_result": None,
+            "error_type": None, "error_message": None,
+        }
+        monitor_errors = []
+        samples = []
+        old_id = getattr(self.adapter, "current_skill_id", None)
+        old_skill = getattr(self.adapter, "current_skill", None)
+        self.adapter.current_skill_id = ctx["skill_id"]
+        self.adapter.current_skill = skill
+        try:
+            self._event(ctx)
+            self._notify("on_skill_start", monitor_errors, ctx)
+            ctx["status"] = "SKILL_RUNNING"
+            self._event(ctx)
+            failure = None
+            try:
+                yield from self._drive(ctx, arguments, deadline, samples, monitor_errors)
+            except Exception as exc:
+                failure = exc
+            ctx["end_step"] = self.adapter.step_count
+            ctx["steps"] = ctx["end_step"] - start_step
+            ctx["end_time"] = _utc_now()
+            ctx["status"] = "SKILL_SUCCEEDED"
+            if isinstance(failure, _SkillCancelled):
+                ctx["status"] = "SKILL_CANCELLED"
+            elif failure is not None:
+                ctx["status"] = "SKILL_TIMEOUT" if isinstance(failure, TimeoutError) else "SKILL_FAILED"
+                ctx["error_type"] = type(failure).__name__
+                ctx["error_message"] = str(failure)
+            result = {**ctx, "intermediate_states": samples, "monitor_errors": monitor_errors}
+            public_result = {**_monitor_context(ctx), "intermediate_states": samples}
+            self._notify("on_skill_finish", monitor_errors, ctx, public_result)
+            self._event(result)
+            return result
+        finally:
+            self.adapter.current_skill_id = old_id
+            self.adapter.current_skill = old_skill
+
+    def _drive(self, ctx, arguments, deadline, samples, monitor_errors):
+        self._check_time(deadline)
+        actions = iter(self.adapter.execute_skill(ctx["skill"], deepcopy(arguments)))
+        last = None
+        completed = False
+        try:
+            while True:
+                # Check between complete control ticks: each yielded command has
+                # already been applied, including the current gripper setpoint.
+                if self.cancel_requested is not None and self.cancel_requested():
+                    last = self._public_observation((yield None))
+                    ctx["end_step"] = self.adapter.step_count
+                    ctx["steps"] = ctx["end_step"] - ctx["start_step"]
+                    ctx["phase"] = last["phase"]
+                    raise _SkillCancelled()
+                self._check_time(deadline)
+                try:
+                    action = next(actions)
+                except StopIteration as finished:
+                    self._check_time(deadline)
+                    if finished.value is not None:
+                        if not isinstance(finished.value, dict):
+                            raise TypeError("Skill generator metadata must be a dictionary")
+                        ctx["api_result"] = _json_copy(finished.value)
+                    completed = True
+                    return
+                self._check_time(deadline)
+                # Requesting the next action distinguishes an exactly exhausted
+                # generator from a skill that needs one step beyond its budget.
+                if ctx["steps"] >= self.max_steps:
+                    raise TimeoutError(f"Skill exceeded its budget of {self.max_steps} simulation steps")
+                raw = yield action
+                ctx["end_step"] = self.adapter.step_count
+                ctx["steps"] = ctx["end_step"] - ctx["start_step"]
+                last = self._public_observation(raw)
+                ctx["phase"] = last["phase"]
+                if (not samples or ctx["steps"] % _SAMPLE_INTERVAL == 0
+                        or last["phase"] != samples[-1]["phase"]):
+                    samples.append(last)
+                    self._event(ctx, observation=last)
+                self._notify("on_skill_step", monitor_errors, ctx, last)
+        finally:
+            try:
+                if last is not None and (not samples or last["step"] != samples[-1]["step"]):
+                    samples.append(last)
+                    self._event(ctx, observation=last)
+            finally:
+                close = getattr(actions, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception as exc:
+                        if completed:
+                            raise
+                        ctx["cleanup_error"] = {"error_type": type(exc).__name__, "error_message": str(exc)}

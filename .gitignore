@@ -2,7 +2,7 @@
 .env
 .env.*
 *.env
-!/stretch_vlm_agent/.env.example
+!/.env.example
 
 # Simulation assets and generated caches
 /BEHAVIOR-1K/datasets/

@@ -5,12 +5,9 @@ import math
 import numpy as np
 import torch
 
-import omnigibson as og
 from omnigibson.controllers.controller_base import IsGraspingState
 
-from robot.props import (
-    FIXTURE_NAMES, INITIAL_TABLES, TABLE_ALIASES, grasp_height, navigation_station, table_drop_point,
-)
+from .props import grasp_height, table_drop_point
 
 
 # Absolute head angles calibrated on the Rs_int Stretch with the arm retracted.
@@ -25,40 +22,14 @@ def wrap(angle):
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
-class WorkstationEnvironment(og.Environment):
-    def _load_robots(self):
-        # In 3.9.1 USDObject's material builder lacks a USD edit boundary.
-        # Mesh binding already supplies its own, so material definition is scoped separately.
-        import omnigibson.lazy as lazy
-        configs = self.robots_config
-        materials = [cfg.pop("link_physics_materials", None) for cfg in configs]
-        try:
-            super()._load_robots()
-        finally:
-            for cfg, links in zip(configs, materials):
-                if links:
-                    cfg["link_physics_materials"] = links
-        for cfg, links in zip(configs, materials):
-            robot = self.scene.object_registry("name", cfg["name"])
-            for link_name, properties in (links or {}).items():
-                name = link_name + "_physics_mat"
-                with og.sim.editing_usd():
-                    mat = lazy.isaacsim.core.api.materials.physics_material.PhysicsMaterial(
-                        prim_path=f"{robot.prim_path}/Looks/{name}", name=name, **properties)
-                for mesh in robot.links[link_name].collision_meshes.values():
-                    mesh.apply_physics_material(mat)
-
-
 class StretchAdapter:
     """A differential drive and a horizontal telescopic arm, controlled at 30 Hz."""
 
-    def __init__(self, env, robot=None, scene=None):
+    def __init__(self, env, robot, scene):
         self.env = env
-        self.robot = env.robots[0] if robot is None else robot
-        self.stations = scene.by_role("navigation_station") if scene else None
-        self.approaches = {k: scene.objects[k].get("approach", {}) for k in self.stations or ()}
-        self.obstacles = (set(scene.by_role("graspable")) | set(scene.by_role("obstacle"))
-                          if scene else INITIAL_TABLES)
+        self.robot = robot
+        self.approaches = {k: scene.objects[k]["approach"] for k in scene.by_role("navigation_station")}
+        self.obstacles = set(scene.by_role("graspable")) | set(scene.by_role("obstacle"))
         self.robot_id = self.robot.name
         self.arm = self.robot.default_arm
         self.arm_idx = self.robot.arm_control_idx[self.arm]
@@ -66,21 +37,32 @@ class StretchAdapter:
         self.head_idx = self.robot.camera_control_idx
         self.head_target = torch.zeros(2, dtype=torch.float32)
         self.ctrl = self.robot.controller_action_idx
-        names = scene.objects if scene else (*INITIAL_TABLES, *FIXTURE_NAMES)
-        self.objects = {n: env.scene.object_registry("name", n) for n in names}
+        self.objects = {n: env.scene.object_registry("name", n) for n in scene.objects}
         self.step_count = 0
         self.current_skill = self.current_skill_id = self.phase = None
-        self.nav_goal = None
-        self.observe_step = None
         self.q = self.robot.get_joint_positions()[self.arm_idx].clone()
         self.q[1:5] = 0
         self.q[5:] = 0
         self.grip = 1.0
         self.base_cmd = (0.0, 0.0)
 
+    def capture_controls(self):
+        """FleetReset takes an independent copy of these startup targets."""
+        return {"arm": self.q, "head": self.head_target, "grip": self.grip, "base": self.base_cmd}
+
+    def restore_controls(self, state):
+        self.q, self.head_target, self.grip = state["arm"], state["head"], state["grip"]
+        self.base_cmd = state["base"]
+
+    def controls_idle(self):
+        return self.grip > 0 and not any(self.base_cmd)
+
+    def base_velocity_xy(self, yaw):
+        """World-frame planar velocity requested by the last differential-drive command."""
+        speed, _ = self.base_cmd
+        return speed * math.cos(yaw), speed * math.sin(yaw)
+
     def resolve(self, name):
-        if self.stations is None and isinstance(name, str):
-            name = TABLE_ALIASES.get(name, name)
         if not isinstance(name, str) or name not in self.objects:
             raise ValueError(f"Unknown object {name!r}; configured objects: {list(self.objects)}")
         return self.objects[name]
@@ -97,15 +79,9 @@ class StretchAdapter:
         action[self.ctrl["gripper_" + self.arm]] = self.grip
         return action
 
-    def step(self, action):
-        self.env.step(action)
-        return self.after_step()
-
     def after_step(self):
         """Measure only after the shared simulation clock has applied the action."""
         self.step_count += 1
-        if self.observe_step is not None:
-            self.observe_step(self)
         joints = self.robot.get_joint_positions()
         return {"step": self.step_count, "phase": self.phase,
                 "head_target_rad": self.head_target.tolist(),
@@ -115,15 +91,11 @@ class StretchAdapter:
                 "gripper_joint_positions": joints[self.finger_idx].tolist(),
                 "base_command": list(self.base_cmd), "gripper_command": self.grip}
 
-    def hold_position(self):
-        """Brake the base and hold measured arm/head positions with the current grasp."""
-        return self.step(self.hold_command())
-
     def hold_command(self):
+        """Brake the base and hold measured arm/head positions with the current grasp."""
         joints = self.robot.get_joint_positions()
         self.q = joints[self.arm_idx].detach().clone()
         self.head_target = joints[self.head_idx].detach().cpu().clone()
-        self.nav_goal = None
         return self.command()
 
     def base_pose(self):
@@ -278,18 +250,19 @@ class StretchAdapter:
             self.base_cmd = (0., 0.)
 
     def navigate(self, target):
-        obj = self.resolve(navigation_station(target, self.stations))
+        if target not in self.approaches:
+            raise ValueError(f"Unknown navigation station {target!r}")
+        obj = self.resolve(target)
+        approach = self.approaches[target]
         self.phase_at("plan_path")
         pos, yaw = self.base_pose()
         object_xy = xyz(obj.aabb_center)[:2]
         # Offset is world-frame. Correct for the wrist along the desired heading.
         forward = np.array([math.cos(yaw), math.sin(yaw)])
         wrist_x = float((self.pinch()[:2] - pos[:2]) @ forward)
-        approach = self.approaches.get(obj.name, {})
-        target_yaw = math.radians(approach.get("yaw_deg", 0.))
+        target_yaw = math.radians(approach["yaw_deg"])
         direction = np.array([math.cos(target_yaw), math.sin(target_yaw)])
-        dest = object_xy + np.array(approach.get("offset_xy", [0., .62])) - wrist_x * direction
-        self.nav_goal = dest.tolist()
+        dest = object_xy + np.array(approach["offset_xy"]) - wrist_x * direction
         start = torch.tensor(pos[:2], dtype=torch.float32)
         end = torch.tensor(dest, dtype=torch.float32)
         path, distance = self.env.scene.trav_map.get_shortest_path(0, start, end, entire_path=True)
@@ -304,7 +277,7 @@ class StretchAdapter:
         self.phase_at("align")
         yield from self.orient(target_yaw)
         yield from self.wait(6)
-        return {"goal_xy_m": self.nav_goal, "goal_yaw_rad": target_yaw,
+        return {"goal_xy_m": dest.tolist(), "goal_yaw_rad": target_yaw,
                 "planned_waypoints": len(points), "geodesic_m": float(distance)}
 
     def move_tip(self, point, target, *, tolerance=.009, steps=140):
@@ -441,20 +414,20 @@ class StretchAdapter:
             raise RuntimeError("Gripper retained an object after opening")
         return {"controller_result": "open_completed"}
 
-    def actions(self, skill, target=None, object_id=None):
-        self.nav_goal = None
+    def execute_skill(self, skill, arguments):
+        """Select the control generator for one validated fleet command."""
         if skill == "look":
-            return (yield from self.look(target))
+            return self.look(arguments)
         if skill == "look_at_gripper":
-            return (yield from self.look(GRIPPER_VIEW_DEG))
+            return self.look(GRIPPER_VIEW_DEG)
         if skill in ("move_base", "rotate_base"):
-            return (yield from self.adjust_base(**target))
+            return self.adjust_base(**arguments)
         if skill == "navigate":
-            return (yield from self.navigate(target))
+            return self.navigate(arguments["target"])
         if skill == "pick":
-            return (yield from self.pick(object_id or target))
+            return self.pick(arguments["target"])
         if skill in ("place_in", "place_on"):
-            return (yield from self.place(object_id, target, skill == "place_in"))
+            return self.place(arguments["object"], arguments["target"], inside=skill == "place_in")
         if skill == "release":
-            return (yield from self.release())
+            return self.release()
         raise ValueError(f"Unknown skill {skill!r}")

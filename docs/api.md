@@ -2,6 +2,7 @@
 
 在运行 `behavior_runtime serve` 的 Linux 服务器上执行。日常下发自然语言任务、查执行结果、调整全景视角和重置场景都用 **18080**。需要读取相机原图或单独调试机器人技能时，使用 **18765**。
 
+- [场景清单、启动、停止和切换](scenes.md)
 - [准备与接口速查](#start)
 - [提交任务、查看 DAG 和执行进度](#tasks)
 - [查看场景、机器人和 WebRTC](#scene)
@@ -25,6 +26,8 @@ curl -fsS "$API/health" | jq .
 ```
 
 `ok=true` 表示中心 HTTP 服务可用。提交执行任务前查看 **`ready=true`**。加载期间看 `simulation_ready`，模型配置看 `planner_configured`、`agent_configured`，忙碌时看 `busy` 和 `active_task_id`。这些配置标记不会验证外部模型是否能正常推理。
+
+若模型配置标记为 `false`，按[模型配置说明](../README.md#模型配置)检查仓库根目录 `.env` 中的 `PLANNER_*` 与 `VLM_*`。如果启动时指定了 `--env-file`，两组都从该文件读取。同名进程环境变量优先，修改后需重启服务。
 
 | 中心接口                    | 用途                                 | 正常响应 |
 | --------------------------- | ------------------------------------ | -------- |
@@ -334,4 +337,4 @@ for BASE in "$API" "$SIM"; do
 done
 ```
 
-对应源码见[中心 API](../behavior_runtime/api.py)和[仿真 API](../stretch_vlm_agent/api/fleet.py)。
+对应源码见[中心 API](../behavior_runtime/api.py)和[仿真 API](../behavior_runtime/sim/fleet.py)。

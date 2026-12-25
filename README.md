@@ -1,10 +1,27 @@
 # Behavior 多机器人规划与仿真
 
+查找场景、物体和机器人，或在 Linux 服务器上启动、停止及切换场景，请看[仿真场景手册](docs/scenes.md)。提交任务和查询结果请看 [API 手册](docs/api.md)。
+
 从仓库根目录启动。一个控制进程提供 FastAPI、中心规划器和每台机器人的 VLM Agent。单独的仿真进程加载一个 OmniGibson 场景，在 Kit 主线程把所有机器人的动作合并为一次 `env.step`，并提供原生 WebRTC 画面。规划器与 Agent 直接在同一进程下发任务和接收上报。只有仿真接口使用本机 HTTP。
 
 ## 高架水瓶接力
 
 [高架交接场景](configs/scenes/high_shelf_transfer.yaml) 中，Franka 从 1.50 m 高架上取下水瓶，放在蓝色交接桌中央并撤回。中心确认水瓶已放稳后，Stretch 接手并送往绿色目标桌。详见[启动、验收和回放](docs/high-shelf-transfer.md)及[接口手册](docs/api.md)。
+
+## 模型配置
+
+中心规划器和机器人 Agent 默认读取仓库根目录的 `.env`。首次部署时参考 [.env.example](.env.example) 创建 `/home/yousatech/behavior/.env`，分别填入两组配置。已有文件请直接编辑，避免覆盖密钥。建议执行 `chmod 600 .env`，不要将密钥写入模板、场景文件或提交到 Git。
+
+| 使用方 | 接口地址、模型名、密钥 | 其他设置 |
+| --- | --- | --- |
+| 中心规划器 | `PLANNER_BASE_URL`、`PLANNER_MODEL`、`PLANNER_API_KEY` | `PLANNER_TIMEOUT` 为请求超时秒数。服务支持 JSON 对象模式时可设置 `PLANNER_JSON_MODE=true` |
+| 所有机器人 Agent | `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY` | `AGENT_MAX_STEPS` 限制工具轮数，`AGENT_TASK_TIMEOUT` 限制每个子任务的执行秒数 |
+
+两组配置可以使用不同厂商。地址保留服务要求的版本前缀，程序会追加 `/chat/completions`。中心模型需要根据任务和场景状态生成 JSON 任务图。机器人模型需要支持图像输入和工具调用，执行时会收到相机画面和动作反馈。
+
+同名进程环境变量优先于文件。统一服务的 `--env-file /path/to/settings.env` 会同时从指定文件读取两组配置。仅在希望中心复用机器人模型时添加 `--planner-use-vlm`，它会覆盖中心的接口地址、模型名和密钥选择。
+
+服务在启动时读取配置。修改后请等任务结束，停止并重新启动服务。通过 `/health` 的 `planner_configured` 和 `agent_configured` 检查两组配置是否加载。启动本身不会发起推理请求。
 
 ## 在 Linux 服务器运行
 
@@ -13,7 +30,7 @@ ssh -p 35622 yousatech@10.192.48.203
 cd /home/yousatech/behavior
 conda activate behavior
 python -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml
-bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --planner-use-vlm
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml
 bash behavior.sh status
 curl -sS http://127.0.0.1:18080/health
 ```
@@ -22,10 +39,7 @@ curl -sS http://127.0.0.1:18080/health
 
 - `status` 表示进程是否在运行。初次加载需要等待，`/health` 的 `simulation_ready` 表示仿真就绪，`ready` 表示可以接收新的执行请求，`active_task_id` 标识当前任务。
 - `bash behavior.sh stop` 请求中心停止，中心会取消正在执行的任务并回收它启动的仿真。等待 `status` 显示停止后再切换配置。重复 `start` 不会替换现有实例。日志见 `runtime/behavior.log` 和 `records/sessions/<session>/console.log`。
-- 已有同版本独立仿真时可用 `--attach --sim-port 18765`，并保持 `--scene` 与 `--records` 一致。附加模式退出不会停止独立仿真。单个世界只运行一个控制端。不要同时启动旧独立服务或多个 Uvicorn worker。
-- 机器人沿用 `stretch_vlm_agent/.env` 的 `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`，需要兼容 Chat Completions、图像输入和工具调用。可配置 `AGENT_MAX_STEPS` 和 `AGENT_TASK_TIMEOUT`（秒）。
-- `--planner-use-vlm` 让中心显式复用上面的模型配置。要用独立模型，去掉该选项，在 `central_planner/.env` 或 `--env-file` 指定文件中设置 `PLANNER_BASE_URL`、`PLANNER_MODEL`、`PLANNER_API_KEY`，可选 `PLANNER_TIMEOUT` 和 `PLANNER_JSON_MODE=true`。模型地址需包含服务要求的版本前缀，代码会追加 `/chat/completions`。环境变量优先。不要提交密钥。
-- 启动服务不会请求模型。提交任务后，中心模型接收指令和场景状态，执行时各 Agent 将相机画面与反馈发送到配置的 VLM。
+- 已有同版本独立仿真时可用 `--attach --sim-port 18765`，并保持 `--scene` 与 `--records` 一致。附加模式退出不会停止独立仿真。单个世界只运行一个控制端。不要同时启动多个 Uvicorn worker。
 
 ## 从工作站访问
 
@@ -76,7 +90,7 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 3. 物体实际摆位取自 `simulation.position`。`initial_relations` 的 `on`、`inside` 用于启动和重置校验，需与摆位相符。每次规划重新读取当前的支撑、包含、夹持关系。
 4. `robots` 按实例声明 `id`、`type`、分工说明、`position` 和单位四元数 `orientation`（xyzw）。增加同型号机器人只需新增实例并选择不碰撞的出生位置。双机样例让两台 Stretch 分别负责蓝桌和棕桌。
 5. `configs/robot_types/<type>/robot.yaml` 指定控制器、Agent 实现、相机挂点和仿真参数。[型号技能文件](configs/robot_types/stretch/skills.yaml) 定义技能说明、参数、限制与目标角色。缺少所需角色的技能不会暴露给模型。修改场景或型号后重启。
-6. 已接入 Stretch 和 [Franka Panda](configs/robot_types/franka/skills.yaml)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号时在 `behavior_runtime/skills.py` 定义控制器技能签名，在 `simulation.py`、`runtime.py` 注册仿真适配器和 Agent，并配置相机、控制目标和复位逻辑。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
+6. 已接入 Stretch 和 [Franka Panda](configs/robot_types/franka/skills.yaml)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号通过 [RobotPlugin](robot_agent/plugin.py) 关联提示词、技能和仿真适配器，参见[机器人 Agent 架构](docs/robot-agent.md)和[新型号 VLM Agent 接入教程](docs/add-robot-vlm-agent.md)。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
 
 ## 调度和追溯
 
@@ -92,7 +106,7 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 }
 ```
 
-[拓扑调度器](central_planner/fleet_scheduler.py) 校验节点、机器人和依赖关系。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](behavior_runtime/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
+[拓扑调度器](central_planner/fleet_scheduler.py) 校验节点、机器人和依赖关系。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](robot_agent/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
 
 默认归档根目录为 `records/`，可用 `--records` 指定。
 
@@ -111,7 +125,6 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 
 ```bash
 python -B -m unittest discover -s tests -t .
-(cd stretch_vlm_agent && python -B -m unittest discover -s test -t .)
 ```
 
 在专用且空闲的仿真中，可额外运行下列集成测试。测试使用本地脚本模型和临时控制端，不请求真实模型。它会实际转动机器人头部，验证调度、结果上报、失败停派及轨迹关联。临时控制端的测试记录随测试结束清理，仿真动作保留在对应 session 内。测试时不要并行提交其他任务。

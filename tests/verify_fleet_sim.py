@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from behavior_runtime.api import create_app
 from behavior_runtime.config import load_scene
 from central_planner.fleet import Planner
-from agent.main import AgentConfig
+from robot_agent.config import AgentConfig
 
 
 OBSERVE = "请各机器人将头部转向夹爪，随后汇总结果。"
@@ -159,7 +159,7 @@ def verify(scene, records, sim_url="http://127.0.0.1:18765"):
     with tempfile.TemporaryDirectory() as tmp, models(robots) as url, \
             patch.dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1"):
         planner = Planner(url, "planner", "loopback-only")
-        config = AgentConfig(url, "worker", "loopback-only", max_steps=1, task_timeout=100, runs_dir=Path(tmp))
+        config = AgentConfig(url, "worker", "loopback-only", max_steps=1, task_timeout=100)
         app = create_app(scene, Path(tmp), planner=planner, config=config, session=session, sim_url=sim_url)
         with TestClient(app) as client:
             health = client.get("/health").raise_for_status().json()

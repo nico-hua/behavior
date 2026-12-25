@@ -8,9 +8,8 @@ from fastapi.testclient import TestClient
 
 from behavior_runtime import ROOT
 from behavior_runtime.config import load_scene
-from behavior_runtime.skills import validate_arguments
-from api.fleet import FleetAPI, create_fleet_app
-from robot.world import JointSimulation
+from behavior_runtime.sim.fleet import FleetAPI, create_fleet_app
+from behavior_runtime.sim.world import JointSimulation
 
 
 class FixedArm:
@@ -36,9 +35,9 @@ class FixedArm:
         self.step_count += 1
         return {"phase": self.phase, "arm_joint_positions": [0.] * 7}
 
-    def actions(self, skill, *, target=None, object_id=None):
+    def execute_skill(self, skill, arguments):
         self.phase = skill
-        self.received.append((skill, target, object_id))
+        self.received.append((skill, arguments))
         yield skill
         return {"controller_result": skill}
 
@@ -46,7 +45,7 @@ class FixedArm:
 class MixedSimulationTests(unittest.TestCase):
     def setUp(self):
         scene = load_scene(ROOT / "configs/scenes/high_shelf_transfer.yaml")
-        self.api = FleetAPI(scene, "mixed", port=0, validate=validate_arguments)
+        self.api = FleetAPI(scene, "mixed", port=0)
         self.addCleanup(self.api.close)
         self.client = TestClient(create_fleet_app(self.api), base_url="http://127.0.0.1")
         self.addCleanup(self.client.close)
@@ -84,9 +83,9 @@ class MixedSimulationTests(unittest.TestCase):
         self.run_arm("look_at", target="high_shelf")
         self.run_arm("get_gripper_state")
         self.run_arm("retract")
-        self.assertEqual(self.arm.received, [("look_at", "high_shelf", None),
-                                              ("get_gripper_state", None, None),
-                                              ("retract", None, None)])
+        self.assertEqual(self.arm.received, [("look_at", {"target": "high_shelf"}),
+                                              ("get_gripper_state", {}),
+                                              ("retract", {})])
 
     def test_pick_follows_actual_surface_and_grasp_ownership(self):
         def stretch_pick():
@@ -100,6 +99,6 @@ class MixedSimulationTests(unittest.TestCase):
                                   target="destination_table").status_code, 400)
         self.objects[0].update(held_by=None)
         self.run_arm("place_on", object="water_bottle", target="handoff_table")
-        self.assertEqual(self.arm.received, [("pick", None, "water_bottle"),
-                                              ("place_on", "handoff_table", "water_bottle")])
+        self.assertEqual(self.arm.received, [("pick", {"target": "water_bottle"}),
+                                              ("place_on", {"target": "handoff_table", "object": "water_bottle"})])
         self.assertEqual(stretch_pick(), 202)

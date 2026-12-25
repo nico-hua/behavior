@@ -12,26 +12,21 @@ import threading
 import time
 
 from behavior_runtime.config import DEFAULT_SCENE, load_scene
-from behavior_runtime.skills import validate_arguments
+from robot_agent.plugin import load_plugin
 from behavior_runtime.store import write_json
-from api.fleet import FleetAPI
-from api.robot import _utc
-from robot.reset_scene import FleetReset
-from robot.scene_observation import robot_pose, world_objects
-from robot.serve import frame_camera
-from robot.streaming_config import enable_streaming, prepare_streaming
-from robot.world import JointSimulation, append_record
+from .sim.fleet import FleetAPI
+from .sim.robot_api import _utc
+from .sim.reset_scene import FleetReset
+from .sim.scene_observation import robot_pose, world_objects
+from .sim.viewer import frame_camera
+from .sim.streaming_config import enable_streaming, prepare_streaming
+from .sim.world import JointSimulation, append_record
 
 
 def run(scene, directory, api, running, og):
-    from robot.adapter import StretchAdapter, WorkstationEnvironment
-    from robot.camera_observation import RobotCameras
+    from .sim.environment import WorkstationEnvironment
+    from .sim.camera_observation import RobotCameras
 
-    controllers = {"stretch": StretchAdapter}
-    if any(p["implementation"]["controller"] == "franka" for p in scene.profiles.values()):
-        from franka_vlm_agent.robot.adapter import FrankaAdapter
-
-        controllers["franka"] = FrankaAdapter
     config = scene.og_config()
     frequency = config["env"]["action_frequency"]
     env = WorkstationEnvironment(configs=config)
@@ -42,8 +37,8 @@ def run(scene, directory, api, running, og):
     adapters, cameras = {}, {}
     for rid, robot in scene.robots.items():
         profile = scene.profiles[robot["type"]]
-        controller = controllers[profile["implementation"]["controller"]]
-        adapters[rid] = controller(env, bodies[rid], scene)
+        plugin = load_plugin(profile["implementation"]["controller"])
+        adapters[rid] = plugin.create_adapter(env, bodies[rid], scene)
         cameras[rid] = RobotCameras(bodies[rid], profile["cameras"])
 
     world = JointSimulation(env, adapters, api, directory, lambda: world_objects(scene, objects, adapters),
@@ -55,7 +50,7 @@ def run(scene, directory, api, running, og):
     stream = enable_streaming()
     overview = None
     if dest := os.getenv("STRETCH_OVERVIEW_FILE"):
-        from robot.overview import OverviewWriter
+        from .sim.overview import OverviewWriter
         overview = OverviewWriter(dest)
     initial = FleetReset(world, scene)
     resets = 0
@@ -102,7 +97,7 @@ def run(scene, directory, api, running, og):
                 break
             started = time.monotonic()
             api.apply_viewer(update_viewer)
-            if api.run_one(None, reset=reset):
+            if api.run_reset(reset):
                 continue
             if usable:
                 world.tick()
@@ -129,7 +124,7 @@ def main():
     running.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: running.clear())
-    api = FleetAPI(scene, directory.name, args.port, validate=validate_arguments)
+    api = FleetAPI(scene, directory.name, args.port)
     api.start()
     og = None
     try:

@@ -16,7 +16,7 @@ import uvicorn
 from . import ROOT
 from .api import create_app
 from .config import DEFAULT_SCENE, load_scene
-from agent.main import AgentConfig, read_env
+from robot_agent.config import AgentConfig, DEFAULT_ENV_FILE, read_env
 from central_planner.fleet import Planner
 
 
@@ -40,7 +40,8 @@ def parse(argv=None):
     cli.add_argument("--webrtc-ip", help="IPv4 address reachable from Isaac Sim WebRTC Streaming Client")
     cli.add_argument("--signal-port", type=port)
     cli.add_argument("--media-port", type=port)
-    cli.add_argument("--env-file", type=Path, default=ROOT / "central_planner/.env")
+    cli.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE,
+                     help="planner and robot model settings (default: repository .env)")
     cli.add_argument("--planner-use-vlm", action="store_true",
                      help="use the same VLM endpoint and credentials for the central planner")
     args = cli.parse_args(argv)
@@ -49,18 +50,22 @@ def parse(argv=None):
     return args
 
 
-def planner_settings(path, vlm, shared):
-    if shared:
+def load_models(path, *, planner_use_vlm=False):
+    """Build both clients from one file without sharing credentials implicitly."""
+    data = read_env(path)
+    vlm = AgentConfig.from_values(data)
+    if planner_use_vlm:
         if not vlm.configured:
             raise ValueError("--planner-use-vlm requires a configured VLM")
-        return Planner(vlm.base_url, vlm.model, vlm.api_key), vlm.api_key
-    data = read_env(path)
-    url, model = data.get("PLANNER_BASE_URL"), data.get("PLANNER_MODEL")
+        return vlm, Planner(vlm.base_url, vlm.model, vlm.api_key), vlm.api_key
+    url = data.get("PLANNER_BASE_URL", "").strip()
+    model = data.get("PLANNER_MODEL", "").strip()
     if not (url and model):
-        return None, ""
-    key = data.get("PLANNER_API_KEY", "")
-    return Planner(url, model, key, timeout=float(data.get("PLANNER_TIMEOUT", "90")),
-                   json_mode=data.get("PLANNER_JSON_MODE", "").lower() in ("true", "1")), key
+        return vlm, None, ""
+    key = data.get("PLANNER_API_KEY", "").strip()
+    planner = Planner(url, model, key, timeout=float(data.get("PLANNER_TIMEOUT", "90")),
+                      json_mode=data.get("PLANNER_JSON_MODE", "").strip().lower() in ("true", "1"))
+    return vlm, planner, key
 
 
 def sim_environment(args, directory):
@@ -77,7 +82,7 @@ def sim_environment(args, directory):
 
 def launch(args, directory):
     import fcntl
-    locks = ROOT / "stretch_vlm_agent/runtime"
+    locks = ROOT / "runtime"
     locks.mkdir(exist_ok=True)
     directory.mkdir(parents=True, mode=0o700)
     with (locks / f"gpu-{args.gpu}.lock").open("a") as lock, (directory / "console.log").open("ab") as output:
@@ -107,8 +112,7 @@ async def serve_http(server):
 
 
 async def serve(args, scene):
-    config = AgentConfig.load()
-    planner, key = planner_settings(args.env_file, config, args.planner_use_vlm)
+    config, planner, key = load_models(args.env_file, planner_use_vlm=args.planner_use_vlm)
     session = None if args.attach else uuid4().hex
     root = args.records.resolve()
     app = create_app(scene, root, planner=planner, config=config, session=session,

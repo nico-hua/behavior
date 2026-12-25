@@ -38,7 +38,7 @@ def parse(argv):
             cmd.add_argument("--port", type=int, default=18080)
         if name != "demo":
             cmd.add_argument("--config", type=Path, default=ROOT / "config.json")
-            cmd.add_argument("--env-file", type=Path, default=ROOT / ".env")
+            cmd.add_argument("--env-file", type=Path, default=ROOT.parent / ".env")
         if name == "plan":
             cmd.add_argument("--output", type=Path, help="保存已校验的计划")
         else:

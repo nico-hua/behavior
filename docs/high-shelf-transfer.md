@@ -18,14 +18,14 @@ python -B -m behavior_runtime check --scene "$SCENE"
 bash behavior.sh status
 ```
 
-若服务已在运行，先查 `curl -fsS "$API/health" | jq .`。如果已加载 `high_shelf_transfer`，可直接进入下一节。更换场景时应等任务结束，再用 `bash behavior.sh stop` 停止旧进程，等 `status` 显示停止后启动。
+按[模型配置说明](../README.md#模型配置)在根目录的 `.env` 中分别配置中心规划器和机器人 Agent。若服务已在运行，先查 `curl -fsS "$API/health" | jq .`。如果已加载 `high_shelf_transfer` 且未修改模型配置，可直接进入下一节。更换场景或模型时应等任务结束，再用 `bash behavior.sh stop` 停止旧进程，等 `status` 显示停止后启动。
 
 ```bash
-bash behavior.sh start --scene "$SCENE" --planner-use-vlm --webrtc-ip 10.192.48.203
-curl -fsS "$API/health" | jq '{scene_id,ready,busy,active_task_id,stream}'
+bash behavior.sh start --scene "$SCENE" --webrtc-ip 10.192.48.203
+curl -fsS "$API/health" | jq '{scene_id,ready,planner_configured,agent_configured,busy,active_task_id,stream}'
 ```
 
-等待 `ready=true`。使用 Isaac Sim WebRTC Streaming Client 连接 `10.192.48.203`，信令使用 TCP 49100，媒体使用 UDP 47998。全景相机由场景的 `stream` 配置控制。模型地址等沿用[启动说明](../README.md)。
+等待 `ready=true`。使用 Isaac Sim WebRTC Streaming Client 连接 `10.192.48.203`，信令使用 TCP 49100，媒体使用 UDP 47998。全景相机由场景的 `stream` 配置控制。
 
 ## 下发、录像与验收
 

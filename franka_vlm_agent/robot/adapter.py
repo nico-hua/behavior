@@ -32,7 +32,6 @@ class FrankaAdapter:
         self.q = self.measured_q()
         self.home = self.q.copy()
         self.grip = 1.
-        self.base_cmd = (0., 0.)
         self.step_count = 0
         self.phase = self.current_skill = self.current_skill_id = None
         self.freq = scene.layout["environment"]["action_frequency"]
@@ -79,6 +78,16 @@ class FrankaAdapter:
     def hold_command(self):
         self.q = self.measured_q()
         return self.command()
+
+    def capture_controls(self):
+        return {"q": self.q.copy(), "grip": self.grip}
+
+    def restore_controls(self, state):
+        self.q = state["q"].copy()
+        self.grip = state["grip"]
+
+    def controls_idle(self):
+        return self.grip > 0
 
     def after_step(self):
         self.step_count += 1
@@ -228,11 +237,11 @@ class FrankaAdapter:
             raise RuntimeError("Arm did not reach its parked configuration")
         return self.status()
 
-    def actions(self, skill, target=None, object_id=None):
+    def execute_skill(self, skill, arguments):
         if skill == "pick":
-            return (yield from self.pick(object_id or target))
+            return (yield from self.pick(arguments["target"]))
         if skill == "place_on":
-            return (yield from self.place(object_id, target))
+            return (yield from self.place(arguments["object"], arguments["target"]))
         if skill == "release":
             return (yield from self.release())
         if skill == "retract":
@@ -240,7 +249,7 @@ class FrankaAdapter:
         if skill == "look_at":
             if self.holding():
                 raise RuntimeError("Do not move to an observation pose while carrying")
-            view = self.surface(target) + [-.16, 0., .09]
+            view = self.surface(arguments["target"]) + [-.16, 0., .09]
             yield from self.transit(view)
             yield from self.wait(5)
             return self.status()

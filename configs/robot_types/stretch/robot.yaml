@@ -2,7 +2,7 @@ type: stretch
 description: 差速底盘、单伸缩臂、双指夹爪、头部和腕部摄像头
 implementation:
   controller: stretch
-  agent: stretch_vlm
+  agent: vlm
 cameras:
   head:
     link: eyes

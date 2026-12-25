@@ -1,6 +1,6 @@
 # 多机器人中心规划 Agent
 
-> 本文介绍旧版独立服务。多机器人统一场景、中心 API 和 WebRTC 的启动与调用请看[根目录说明](../README.md)。两套入口会占用相同端口，请勿同时启动。
+> 本文保留旧版独立规划器的离线示例。当前仿真使用 [behavior_runtime](../README.md)，新增机器人请看[接入教程](../docs/add-robot-vlm-agent.md)。
 
 中心规划器接收一条自然语言指令，读取场景和机器人状态，调用一次大模型生成任务有向无环图（DAG）。程序校验整张图后，按依赖和资源占用派发子目标。机器人本地 Agent 负责具体操作，例如导航、对齐、抓取和松爪。
 
@@ -33,7 +33,7 @@ python -m central_planner run --config central_planner/examples/simulated.json -
 
 ## 2. 独立配置中心模型
 
-在 `central_planner/.env` 中填入中心模型配置。如果文件尚不存在，复制 [planner.env.example](planner.env.example) 并重命名为 `.env`。本地配置文件已被 Git 忽略。
+独立规划器命令默认从仓库根目录的 `.env` 读取 `PLANNER_*`。首次部署可参考 [.env.example](../.env.example)。以下仅展示规划器部分，请保留同一文件中的机器人配置，切勿提交密钥。
 
 ```dotenv
 PLANNER_BASE_URL=http://127.0.0.1:8000/v1
@@ -51,7 +51,7 @@ PLANNER_JSON_MODE=false
 | `PLANNER_TIMEOUT` | SDK 请求超时，默认 90 秒 |
 | `PLANNER_JSON_MODE` | 默认关闭。厂商支持 JSON 对象模式时可设为 `true`，发送 `response_format={"type":"json_object"}` |
 
-中心模型使用 OpenAI Python SDK 的 `AsyncOpenAI` 和 Chat Completions 接口。模型只需理解文本和输出 JSON，无需视觉或工具调用能力。更换兼容厂商时修改根地址、模型名和密钥即可。可用 `--env-file 路径` 选择另一份中心模型配置。同名 `PLANNER_*` 进程环境变量优先于文件。规划器不会加载 `stretch_vlm_agent/.env`，也不会回退使用 `VLM_*` 或 `OPENAI_API_KEY`。两个服务各自配置密钥。
+中心模型使用 OpenAI Python SDK 的 `AsyncOpenAI` 和 Chat Completions 接口。模型只需理解文本和输出 JSON，无需视觉或工具调用能力。更换兼容厂商时修改根地址、模型名和密钥即可。独立命令可用 `--env-file 路径` 选择配置文件，同名 `PLANNER_*` 进程环境变量优先。统一仿真服务从同一文件分别读取 `PLANNER_*` 和 `VLM_*`，修改后需重启，详见[模型配置](../README.md#模型配置)。
 
 配好模型后，可以先使用模拟数据检验自然语言规划，再执行保存的计划。
 
@@ -65,117 +65,17 @@ python -m central_planner run --config central_planner/examples/simulated.json -
 - `--plan-file` 与自然语言参数二选一。加载已有计划时跳过中心模型调用，重新读取现场数据并校验所有节点。计划文件只保存 DAG，使用文件执行时归档会注明来源文件名。
 - 无法解析的输出、截断的回答、空计划和不合法的计划都会终止流程。没有自动重规划。
 
-## 3. 对接 Stretch 真实仿真
+## 3. 在仿真中执行任务
 
-在运行仿真的 Linux 主机上，按 [Stretch 启动说明](../stretch_vlm_agent/README.md) 完成环境和本地 VLM 配置。默认配置使用回环地址，建议在同一台主机运行中心规划器，并让它可以只读访问本地 Agent 的任务归档。
+Stretch 旧单机 HTTP 服务已移除。实际仿真请从仓库根目录运行统一服务。单机和多机使用同一条启动命令，通过场景配置选择机器人。
 
-```bash
-cd stretch_vlm_agent
-./service.sh start
-./agent_service.sh start
-./service.sh status
-./agent_service.sh status
-cd ..
-```
+~~~bash
+conda activate behavior
+bash behavior.sh start --scene configs/scenes/rs_int.yaml
+curl -fsS http://127.0.0.1:18080/health
+~~~
 
-等待仿真 `ready=true`，确认本地 Agent 已配置且空闲。默认机器人地址和能力表在 [config.json](config.json)。
-
-### 通过 HTTP 向中心规划器提交任务
-
-用户统一访问中心规划器的 **18080** 端口。原有 **18765** 端口留给中心规划器读取场景、下发子任务和查询 Stretch 状态。
-
-在仓库根目录启动常驻服务，保持终端运行。
-
-```bash
-python -m central_planner serve
-```
-
-若先使用双机器人模拟场景，改用下面的启动命令。此时仍需配置中心模型，无需启动 Stretch。
-
-```bash
-python -m central_planner serve --config central_planner/examples/simulated.json
-```
-
-服务默认监听 `http://127.0.0.1:18080`，可打开 [交互式接口文档](http://127.0.0.1:18080/docs) 调试。支持 `--host`、`--port`、`--config`、`--env-file` 和下文的轮询、超时与归档选项。修改配置文件后重启服务。当前服务没有内置身份认证，建议保持本机监听。远程访问可以使用 SSH 端口转发。
-
-| HTTP 请求 | 用途 |
-| --- | --- |
-| `GET /health` | 查询模型是否配置、中心是否忙碌及活动任务 ID。健康检查不会请求模型或机器人 |
-| `POST /tasks` | 传入 JSON 对象，`task` 是 1 至 4096 字符的自然语言指令，也可使用 `instruction`，二者只传一个 |
-| `GET /tasks/{id}` | 查询中心任务的 DAG、每个子任务的机器人、对应的本地任务 ID、执行状态、验收结果与汇总 |
-
-另开终端。以下 Bash 示例使用 `curl` 提交指令，`plan_only` 设为 `true` 时只规划，不会下发机器人任务。
-
-```bash
-API=http://127.0.0.1:18080
-curl -sS "$API/health"
-curl -i -X POST "$API/tasks" -H 'Content-Type: application/json' \
-  -d '{"task":"请把水瓶放入垃圾桶","plan_only":true}'
-```
-
-正式执行时省略 `plan_only` 或设为 `false`。下面的 Bash 示例使用 `jq` 自动提取 ID 并轮询到终态。
-
-```bash
-API=http://127.0.0.1:18080
-reply=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
-  -d '{"task":"请把水瓶放入垃圾桶"}') &&
-id=$(echo "$reply" | jq -er .id) &&
-while true; do
-  result=$(curl -fsS "$API/tasks/$id") || break
-  echo "$result" | jq '{id,status,summary,error,tasks}'
-  case "$(echo "$result" | jq -r .status)" in
-    planning|running) sleep 1 ;;
-    *) break ;;
-  esac
-done
-```
-
-PowerShell 也可以直接提交并查询。
-
-```powershell
-$api = 'http://127.0.0.1:18080'
-$body = @{ task = '请把水瓶放入垃圾桶' } | ConvertTo-Json
-$job = Invoke-RestMethod -Method Post -Uri "$api/tasks" -ContentType 'application/json; charset=utf-8' -Body $body
-Invoke-RestMethod -Uri "$api/tasks/$($job.id)" | ConvertTo-Json -Depth 12
-```
-
-接收成功立即返回 HTTP 202，响应体包含 `id` 和 `status`，响应头 `Location` 给出查询路径。中心状态从 `planning` 进入 `running`，最终为 `succeeded` 或 `failed`。只规划成功时终态为 `planned`。规划失败时查看 `error`，执行失败时查看 `tasks` 中各节点的错误。服务重启后可通过原 ID 读取归档，中断的任务显示为 `interrupted`，不会自动重发。
-
-中心一次接受一个用户任务，单个 DAG 内仍可多机并行。已有活动任务时返回 409 和 `detail.active_task_id`。无效请求返回 422，未知任务返回 404，模型未配置或无法创建任务记录时返回 503。若提交后连接中断，先查询 `/health` 及任务记录，避免重复下发。仅使用一个服务进程管理同一场景，避免同时用 CLI 执行其他任务。
-
-### 通过命令行单次执行
-
-```bash
-# 仅规划，读取实际场景并使用中心模型
-python -m central_planner plan "请把水瓶放进垃圾桶" --output bottle.json
-
-# 下发已经查看过的计划
-python -m central_planner run --plan-file bottle.json
-
-# 或者一次性规划并执行另一条任务
-python -m central_planner run "请把易拉罐放到棕桌上"
-```
-
-也可从初始场景用 [单罐入桶示例](examples/stretch.json) 直接测试本地 Agent。该命令会实际下发任务，需要本地 VLM，省去中心 LLM 调用。
-
-```bash
-python -m central_planner run --plan-file central_planner/examples/stretch.json
-```
-
-上述示例会改变仿真场景。重复实验前检查物体位置，必要时按 [Stretch API 手册](../stretch_vlm_agent/docs/API.md) 重置并等待重置结束。
-
-### 物理结果如何验收
-
-`GET /scene/objects` 提供几何信息。适配器保留可操作物体的 ID、类别、颜色、世界坐标和状态，通过包围盒估计桌面支撑与容器包含关系，放入 `estimated_relations`。这些估计仅用于规划。
-
-Stretch 本地任务的 `succeeded` 表示模型正常回答，回答“没找到”也可能处于该状态。中心规划器对物理任务另做核验。
-
-1. 从 `GET /tasks/{id}` 的步骤提取最后一个机器人动作 ID，确认仿真会话和最后动作没有变化。
-2. 读取 `<evidence_dir>/<本地任务 ID>/robot_actions.jsonl`，按会话、动作 ID 和 `skill_id` 匹配该动作后的 `physical_checks`。
-3. 目标物体必须已松爪，且 `inside_trash_bin` 为真或目标桌位于 `on_tables` 中。结果与预期相反则失败。记录缺失或无法独立核实时标为 `unverified`，不放行后继节点。
-4. 纯观察任务需要本次会话的图像观测和非空回答。验收字段为 `reported`，表示已收到报告，内容准确性仍需人工判断。
-
-`evidence_dir` 可为绝对路径或相对机器人配置文件的路径。若 Stretch 设置了 `AGENT_RUNS_DIR`，需同步调整该项。仅通过远程 HTTP 访问时，需额外挂载对应归档目录才能完成物理验收。
+就绪后，通过[中心接口](../docs/api.md)提交任务和读取结果。实际运行的 DAG 由 [fleet.py](fleet.py) 生成，由 [fleet_scheduler.py](fleet_scheduler.py) 调度。下文的旧版独立规划器仍可用于离线演示，其 HTTP 适配器需要另行提供兼容的外部服务。
 
 ## 4. 模块和调度规则
 
@@ -214,7 +114,4 @@ Stretch 本地任务的 `succeeded` 表示模型正常回答，回答“没找�
 
 ## 6. 接入新机器人
 
-1. 在配置的 `models` 中新增型号。填写描述、适配器名、能力限制，以及每个技能的语义、适用条件和只读属性。在 `outcomes` 中按结果种类声明必须技能 `requires`、可选物体范围 `subjects` 和目标范围 `targets`。省略 `targets` 表示该种结果无需目的地。
-2. 在 `robots` 中添加实例。每台实例使用唯一的 `id` 和本地 Agent 地址 `url`，通过 `model` 复用同一型号。多台设备必须共享同一场景、会话标识、物体 ID 和坐标系。`scene_source` 指定场景快照来源。额外独占设施列在顶层 `resources`。
-3. 复用兼容的适配器，或在 `adapters/` 按 [Adapter 协议](adapters/__init__.py) 实现 `scene`、`state`、`submit`、`poll` 和 `verify`，并在 [registry.py](adapters/registry.py) 中注册。由适配器归一化本地状态和验收证据。只有明确未受理时才能抛出 `Busy` 或 `Rejected`。无法确认底层动作已停止时应设置 `execution_uncertain=True`。
-4. 先用模拟场景和接口测试验证能力匹配、并行与互斥，再接入实际仿真。当前仓库的 Stretch 服务每个进程只控制一台机器人。复制同一个服务的地址不会生成第二台机器人。
+统一运行时使用型号插件。详见[开发步骤与完整示例](../docs/add-robot-vlm-agent.md)。

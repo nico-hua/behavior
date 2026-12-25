@@ -13,7 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import ROOT
-from .skills import function_tools, validate_skills
+from robot_agent.skills import function_tools, validate_skills
 
 DEFAULT_SCENE = ROOT / "configs/scenes/rs_int.yaml"
 TYPES = ROOT / "configs/robot_types"
@@ -136,14 +136,26 @@ class Layout(Strict):
         return self
 
 
+class Camera(Strict):
+    link: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class Profile(Strict):
     type: Id
     description: str
     implementation: dict[Literal["controller", "agent"], Id]
     simulation: dict
-    cameras: dict[Id, dict[str, str]] = Field(min_length=1)
+    cameras: dict[Id, Camera] = Field(min_length=1)
     limitations: list[str]
     skills: dict[Id, dict] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_camera_names(self):
+        # Frame names share the observation/event namespace for replay compatibility.
+        reserved = {"session", "errors", "event", "step", "at", "seq", "run_id", "node_id", "task_id", "robot_id"}
+        if conflicts := reserved.intersection(self.cameras):
+            raise ValueError(f"Camera names conflict with event metadata: {sorted(conflicts)}")
+        return self
 
 
 class SceneCatalog:
@@ -211,8 +223,12 @@ def load_scene(path: str | Path = DEFAULT_SCENE, *, types: Path = TYPES) -> Scen
         if skills.pop("robot_type", kind) != kind or raw.get("type") != kind:
             raise ValueError(f"Mismatched type in {base}")
         profile = Profile.model_validate({**raw, **skills})
-        if set(profile.implementation) != {"agent", "controller"}:
-            raise ValueError(f"Missing implementation in {base}")
-        validate_skills(profile.skills, profile.implementation["controller"])
+        controller = profile.implementation.get("controller")
+        if not controller:
+            raise ValueError(f"Missing controller in {base}")
+        # Older profiles used a redundant model-specific agent identifier.
+        if profile.implementation.get("agent", "vlm") not in ("vlm", f"{controller}_vlm"):
+            raise ValueError(f"Incompatible agent for {controller} in {base}")
+        validate_skills(profile.skills, controller)
         profiles[kind] = profile.model_dump()
     return SceneCatalog(layout, profiles)

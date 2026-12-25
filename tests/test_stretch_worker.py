@@ -9,16 +9,15 @@ from unittest.mock import patch
 
 import yaml
 
-from behavior_runtime.skills import function_tools, validate_arguments, validate_skills
-from behavior_runtime.worker import StretchWorker
-from agent.main import AgentConfig
-from agent.robot_client import RobotClient
+from robot_agent.skills import function_tools, validate_arguments, validate_skills
+from robot_agent.worker import VLMWorker
+from robot_agent.config import AgentConfig
+from robot_agent.robot_client import RobotClient
+from tests.agent_fixtures import REPORT, TASK, call, reply, report, task
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "configs/robot_types/stretch/skills.yaml"
-TASK = "1" * 32
 ACTION = "e" * 32
-REPORT = "report_task_result"
 
 
 class Scene:
@@ -29,41 +28,23 @@ class Scene:
             "box": {"name": "盒子", "roles": ["container"]},
         }
         self.robots = {key: {"type": "stretch", "description": key} for key in ("left", "right")}
-        self.profiles = {"stretch": yaml.safe_load(PROFILE.read_text(encoding="utf-8"))}
+        profile = yaml.safe_load(PROFILE.with_name("robot.yaml").read_text(encoding="utf-8"))
+        self.profiles = {"stretch": {**profile, **yaml.safe_load(PROFILE.read_text(encoding="utf-8"))}}
 
     def by_role(self, role):
         return [key for key, value in self.objects.items() if role in value["roles"]]
 
 
-def task(robot="left", uid=TASK):
-    return dict(robot_id=robot, task_id=uid, run_id="a" * 32, node_id="move", session="demo",
-                description="把杯子放进盒子", dependency_results={"locate": "杯子在白桌上"})
-
-
-def call(name, uid="call", **args):
-    return {"type": "function", "id": uid, "function": {"name": name, "arguments": json.dumps(args)}}
-
-
-def report(**overrides):
-    args = {"task_id": TASK, "success": True, "summary": "放好了", **overrides}
-    return call(REPORT, "done", **args)
-
-
-def reply(*tools):
-    message = {"role": "assistant", "content": "已完成" if not tools else None, "tool_calls": list(tools)}
-    return {"choices": [{"message": message, "finish_reason": "tool_calls" if tools else "stop"}]}
-
-
 def worker(scene, robot="left", steps=2):
     config = AgentConfig(base_url="http://model/v1", model="fake", api_key="secret", max_steps=steps)
-    return StretchWorker(robot, scene, config, "http://sim")
+    return VLMWorker(robot, scene, config, "http://sim")
 
 
 class SkillTests(unittest.TestCase):
     def test_profile_has_no_host_tools_or_invalid_signatures(self):
         skills = Scene().profiles["stretch"]["skills"]
-        validate_skills(skills)
-        validate_skills({"observe": skills["observe"]})
+        validate_skills(skills, "stretch")
+        validate_skills({"observe": skills["observe"]}, "stretch")
         for name, spec in [
             (REPORT, skills["observe"]), ("pick", skills["navigate"]), ("release", skills["pick"]),
             ("move_base", {"description": "走", "parameters": {
@@ -71,7 +52,7 @@ class SkillTests(unittest.TestCase):
             ("navigate", {"parameters": {}}), ("rotate_base", skills["move_base"]),
         ]:
             with self.subTest(skill=name), self.assertRaises(ValueError):
-                validate_skills({name: spec})
+                validate_skills({name: spec}, "stretch")
 
     def test_scene_ids_and_profile_bounds_are_authoritative(self):
         scene = Scene()
@@ -125,7 +106,7 @@ class WorkerTests(unittest.TestCase):
 
     def execute(self, *replies, assignment=None, archive=None):
         with patch.object(RobotClient, "_request", autospec=True, side_effect=self.request), \
-                patch("agent.loop.post_chat", side_effect=replies) as self.chat:
+                patch("robot_agent.loop.post_chat", side_effect=replies) as self.chat:
             return self.worker.run(assignment or task(), self.cancel, archive, self.events.append)
 
     def test_dispatch_binds_robot_session_and_task_and_report_is_local(self):
@@ -177,7 +158,7 @@ class WorkerTests(unittest.TestCase):
             yield reply(report())
 
         with patch.object(RobotClient, "_request", autospec=True, side_effect=self.request), \
-                patch("agent.loop.post_chat", side_effect=responses()):
+                patch("robot_agent.loop.post_chat", side_effect=responses()):
             result = self.worker.run(task(), self.cancel, None, self.events.append)
         self.assertEqual(result["status"], "failed")
         self.assertFalse(any(e["event"] == "task_report" for e in self.events))
@@ -201,13 +182,15 @@ class WorkerTests(unittest.TestCase):
             action.assert_called_once()
 
     def test_timeout_of_acknowledged_action_only_requests_stop_for_that_id(self):
-        client = RobotClient("http://sim/robots/left", context={"task_id": TASK})
+        client = RobotClient("http://sim/robots/left", cameras=("head",), skills={"release"},
+                             context={"task_id": TASK})
         with patch.object(client, "_request", return_value=(202, {}, b"{}")) as request:
             self.assertEqual(client._poll(ACTION, 0)["status"], "unknown")
         self.assertEqual(request.call_args.args[0], f"/actions/{ACTION}/cancel")
 
     def test_foreign_context_does_not_poll_cancel_or_claim_a_robot_action(self):
-        client = RobotClient("http://sim/robots/left", context={"task_id": TASK})
+        client = RobotClient("http://sim/robots/left", cameras=("head",), skills={"release"},
+                             context={"task_id": TASK})
         row = {"id": ACTION, "request": {"context": {"task_id": "foreign"}}, "status": "succeeded"}
         with patch.object(client, "_request", return_value=(202, {}, json.dumps(row).encode())) as request:
             self.assertEqual(client.run_tool("release", {})["status"], "unknown")
@@ -234,7 +217,7 @@ class WorkerTests(unittest.TestCase):
             return reply(report(task_id=schema["properties"]["task_id"]["enum"][0]))
 
         with patch.object(RobotClient, "_request", autospec=True, side_effect=self.request), \
-                patch("agent.loop.post_chat", side_effect=provider), ThreadPoolExecutor(2) as pool:
+                patch("robot_agent.loop.post_chat", side_effect=provider), ThreadPoolExecutor(2) as pool:
             work = [pool.submit(worker(self.scene, robot).run, task(robot, uid), threading.Event(), None,
                                 self.events.append) for robot, uid in [("left", TASK), ("right", "2" * 32)]]
             results = [future.result() for future in work]

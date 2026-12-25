@@ -2,7 +2,7 @@ type: franka
 description: 七自由度 Franka Panda 固定臂，配平行双指夹爪与腕部 RGB 相机。
 implementation:
   controller: franka
-  agent: franka_vlm
+  agent: vlm
 cameras:
   wrist: {link: eef_link}
 simulation:

@@ -8,7 +8,8 @@ import os
 import re
 import time
 
-from agent.archive import MessageArchive
+from robot_agent.archive import MessageArchive
+from robot_agent.worker import VLMWorker
 from central_planner.fleet import execute
 
 from .placement import PlacementCheck, validate_placements
@@ -18,15 +19,7 @@ log = logging.getLogger(__name__)
 
 
 def make_workers(scene, config, url):
-    from .worker import FrankaWorker, StretchWorker
-    registry = {"stretch_vlm": StretchWorker, "franka_vlm": FrankaWorker}
-    robots = {}
-    for rid, spec in scene.robots.items():
-        impl = scene.profiles[spec["type"]]["implementation"]["agent"]
-        if impl not in registry:
-            raise ValueError(f"No registered agent for {impl}")
-        robots[rid] = registry[impl](rid, scene, config, url)
-    return robots
+    return {rid: VLMWorker(rid, scene, config, url) for rid in scene.robots}
 
 
 class Runtime:

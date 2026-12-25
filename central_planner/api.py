@@ -34,7 +34,7 @@ def interrupt(run: Run, *, stale: bool = False):
     run.summary = dict(Counter(row.status for row in run.tasks.values()))
 
 
-def create_app(*, config: Path = ROOT / "config.json", env_file: Path = ROOT / ".env",
+def create_app(*, config: Path = ROOT / "config.json", env_file: Path = ROOT.parent / ".env",
                runs: Path = ROOT / "runs", poll_interval: float = 1, wait_timeout: float = 60,
                task_timeout: float = 660) -> FastAPI:
     fleet = Fleet.model_validate_json(config.read_bytes())

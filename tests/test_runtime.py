@@ -15,7 +15,7 @@ from behavior_runtime.config import load_scene
 from behavior_runtime.api import create_app
 from behavior_runtime.store import Store
 from central_planner.fleet import Planner
-from agent.main import AgentConfig
+from robot_agent.config import AgentConfig
 
 
 class Robot:

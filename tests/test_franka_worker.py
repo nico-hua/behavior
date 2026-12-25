@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 from behavior_runtime.config import Layout, load_scene
 from behavior_runtime.runtime import make_workers
-from behavior_runtime.skills import validate_arguments, validate_skills
-from agent.archive import MessageArchive
-from agent.main import AgentConfig
-from agent.robot_client import RobotClient
-from tests.test_stretch_worker import call, reply, report, task
+from robot_agent.skills import validate_arguments, validate_skills
+from robot_agent.archive import MessageArchive
+from robot_agent.config import AgentConfig
+from robot_agent.robot_client import RobotClient
+from tests.agent_fixtures import call, reply, report, task
 
 
 SCENE = Path(__file__).resolve().parents[1] / "configs/scenes/high_shelf_transfer.yaml"
@@ -104,7 +104,7 @@ class FrankaWorkerTests(unittest.TestCase):
         responses = [reply(call(name, name, **args)) for name, args in operations] + [reply(report())]
         assignment = dict(task(ARM), description="从高架取水瓶，放到交接桌并撤臂。", placement=GOAL)
         with TemporaryDirectory() as root, patch.object(RobotClient, "_request", autospec=True, side_effect=request), \
-                patch("agent.loop.post_chat", side_effect=responses):
+                patch("robot_agent.loop.post_chat", side_effect=responses):
             archive = MessageArchive(Path(root) / "node", "secret")
             result = self.workers[ARM].run(assignment, threading.Event(), archive, events.append)
             messages = [json.loads(line) for line in archive.log.read_text(encoding="utf-8").splitlines()]
