@@ -1,0 +1,37 @@
+robot_type: franka
+limitations:
+  - 底座固定，不能导航。仅能操作 workspace.reachable_surfaces 中的表面及其上物体。
+  - 同时只能夹持一件物品。可从高架侧面抓取并搬至可达的交接桌。
+  - 交接时必须放稳物品、松爪并撤离工作区，交接完成后再上报结果。
+skills:
+  observe:
+    description: 保持姿态并获取新的腕部图像。动作结束后已有新图像，仅在缺帧或等待稳定时使用。
+    parameters: {}
+    read_only: true
+  get_robot_pose:
+    description: 读取固定底座的世界坐标、朝向四元数和航向。
+    parameters: {}
+    read_only: true
+  get_gripper_state:
+    description: 读取当前夹持物和夹爪状态，判断是否可取放物品。
+    parameters: {}
+    read_only: true
+  look_at:
+    description: 移动机械臂，用腕部相机观察指定的可达表面。空爪时使用。
+    parameters:
+      target: {type: object_ref, role: surface, required: true, description: 要观察的表面 ID}
+  pick:
+    description: 空爪时从可达表面抓取物品。控制器自动对齐、夹持、抬升并移出取物区。
+    parameters:
+      target: {type: object_ref, role: graspable, required: true, description: 要抓取的物品 ID}
+  place_on:
+    description: 将持有的物品直立放到指定表面并松爪，验证物品落点后自动撤离。成功时返回 placed_on 和 retracted。
+    parameters:
+      object: {type: object_ref, role: graspable, required: true, description: 当前夹持的物品 ID}
+      target: {type: object_ref, role: surface, required: true, description: 要放置物品的表面 ID}
+  retract:
+    description: 松爪后将机械臂撤回待机姿态，清空交接区。
+    parameters: {}
+  release:
+    description: 原地松爪。指定放置目标时使用 place_on，禁止悬空松爪。
+    parameters: {}

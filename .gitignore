@@ -18,3 +18,5 @@ __pycache__/
 /stretch_vlm_agent/agent_runtime/
 /stretch_vlm_agent/runs/
 /stretch_vlm_agent/recordings/
+/records/
+/runtime/

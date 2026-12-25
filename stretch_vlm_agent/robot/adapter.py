@@ -1,4 +1,5 @@
-"""Controller backend for the two workstations in the Rs_int demonstration."""
+"""Stretch controller backend for configured workstations."""
+from collections import deque
 import math
 
 import numpy as np
@@ -51,9 +52,13 @@ class WorkstationEnvironment(og.Environment):
 class StretchAdapter:
     """A differential drive and a horizontal telescopic arm, controlled at 30 Hz."""
 
-    def __init__(self, env):
+    def __init__(self, env, robot=None, scene=None):
         self.env = env
-        self.robot = env.robots[0]
+        self.robot = env.robots[0] if robot is None else robot
+        self.stations = scene.by_role("navigation_station") if scene else None
+        self.approaches = {k: scene.objects[k].get("approach", {}) for k in self.stations or ()}
+        self.obstacles = (set(scene.by_role("graspable")) | set(scene.by_role("obstacle"))
+                          if scene else INITIAL_TABLES)
         self.robot_id = self.robot.name
         self.arm = self.robot.default_arm
         self.arm_idx = self.robot.arm_control_idx[self.arm]
@@ -61,8 +66,8 @@ class StretchAdapter:
         self.head_idx = self.robot.camera_control_idx
         self.head_target = torch.zeros(2, dtype=torch.float32)
         self.ctrl = self.robot.controller_action_idx
-        self.objects = {n: env.scene.object_registry("name", n)
-                        for n in (*INITIAL_TABLES, *FIXTURE_NAMES)}
+        names = scene.objects if scene else (*INITIAL_TABLES, *FIXTURE_NAMES)
+        self.objects = {n: env.scene.object_registry("name", n) for n in names}
         self.step_count = 0
         self.current_skill = self.current_skill_id = self.phase = None
         self.nav_goal = None
@@ -74,7 +79,7 @@ class StretchAdapter:
         self.base_cmd = (0.0, 0.0)
 
     def resolve(self, name):
-        if isinstance(name, str):
+        if self.stations is None and isinstance(name, str):
             name = TABLE_ALIASES.get(name, name)
         if not isinstance(name, str) or name not in self.objects:
             raise ValueError(f"Unknown object {name!r}; configured objects: {list(self.objects)}")
@@ -94,22 +99,32 @@ class StretchAdapter:
 
     def step(self, action):
         self.env.step(action)
+        return self.after_step()
+
+    def after_step(self):
+        """Measure only after the shared simulation clock has applied the action."""
         self.step_count += 1
         if self.observe_step is not None:
             self.observe_step(self)
         joints = self.robot.get_joint_positions()
         return {"step": self.step_count, "phase": self.phase,
+                "head_target_rad": self.head_target.tolist(),
+                "head_joint_positions": joints[self.head_idx].tolist(),
+                "head_joint_velocities": self.robot.get_joint_velocities()[self.head_idx].tolist(),
                 "arm_joint_positions": joints[self.arm_idx].tolist(),
                 "gripper_joint_positions": joints[self.finger_idx].tolist(),
                 "base_command": list(self.base_cmd), "gripper_command": self.grip}
 
     def hold_position(self):
         """Brake the base and hold measured arm/head positions with the current grasp."""
+        return self.step(self.hold_command())
+
+    def hold_command(self):
         joints = self.robot.get_joint_positions()
         self.q = joints[self.arm_idx].detach().clone()
         self.head_target = joints[self.head_idx].detach().cpu().clone()
         self.nav_goal = None
-        return self.step(self.command())
+        return self.command()
 
     def base_pose(self):
         pos, quat = self.robot.get_position_orientation()
@@ -140,7 +155,9 @@ class StretchAdapter:
         self.phase_at("aim_head")
         # The model specifies a 1 rad/s limit. Ramp below it at the service's 30 Hz.
         max_delta = .8 / 30.
-        settled = 0
+        # PhysX can report a noisy instantaneous velocity even for a stationary
+        # articulation. Verify stability over five actual control intervals.
+        recent = deque(maxlen=6)
         for _ in range(300):
             delta = goal - self.head_target
             if float(delta.abs().max()) <= max_delta:
@@ -149,17 +166,19 @@ class StretchAdapter:
                 self.head_target = self.head_target + delta.clamp(-max_delta, max_delta)
             yield self.command()
             measured = self.robot.get_joint_positions()[self.head_idx].detach().cpu()
-            speeds = self.robot.get_joint_velocities()[self.head_idx]
             at_goal = torch.equal(self.head_target, goal) and float((goal - measured).abs().max()) < math.radians(1.)
-            stable = float(speeds.abs().max()) < math.radians(3.)
-            settled = settled + 1 if at_goal and stable else 0
-            if settled >= 3:
+            if not at_goal:
+                recent.clear()
+                continue
+            recent.append(measured.tolist())
+            if len(recent) == recent.maxlen and all(max(v)-min(v) < math.radians(.3) for v in zip(*recent)):
                 pan, tilt = torch.rad2deg(measured).tolist()
                 return {"pan_deg": pan, "tilt_deg": tilt,
                         "target_pan_deg": math.degrees(goal[0].item()),
                         "target_tilt_deg": math.degrees(goal[1].item())}
         self.head_target = measured.clone()
-        raise TimeoutError("Head failed to settle at the requested pan and tilt")
+        raise TimeoutError(f"Head failed to settle, measured {torch.rad2deg(measured).tolist()} degrees, "
+                           f"expected {torch.rad2deg(goal).tolist()}")
 
     def drive(self, dest, final=False):
         for _ in range(220):
@@ -259,15 +278,17 @@ class StretchAdapter:
             self.base_cmd = (0., 0.)
 
     def navigate(self, target):
-        obj = self.resolve(navigation_station(target))
+        obj = self.resolve(navigation_station(target, self.stations))
         self.phase_at("plan_path")
         pos, yaw = self.base_pose()
         object_xy = xyz(obj.aabb_center)[:2]
-        # All fixture stations have a clear north-side approach facing +X.
+        # Offset is world-frame. Correct for the wrist along the desired heading.
         forward = np.array([math.cos(yaw), math.sin(yaw)])
         wrist_x = float((self.pinch()[:2] - pos[:2]) @ forward)
-        dest = object_xy + np.array([-wrist_x, .62])
-        target_yaw = 0.
+        approach = self.approaches.get(obj.name, {})
+        target_yaw = math.radians(approach.get("yaw_deg", 0.))
+        direction = np.array([math.cos(target_yaw), math.sin(target_yaw)])
+        dest = object_xy + np.array(approach.get("offset_xy", [0., .62])) - wrist_x * direction
         self.nav_goal = dest.tolist()
         start = torch.tensor(pos[:2], dtype=torch.float32)
         end = torch.tensor(dest, dtype=torch.float32)
@@ -385,8 +406,8 @@ class StretchAdapter:
         xy = xyz(dest.aabb_center)[:2]
         if not inside:
             _, yaw = self.base_pose()
-            obstacles = [[xyz(v) for v in other.aabb] for prop in INITIAL_TABLES
-                         if (other := self.objects[prop]) is not obj]
+            obstacles = [[xyz(v) for v in other.aabb] for prop in self.obstacles
+                         if (other := self.objects[prop]) is not obj and other is not dest]
             xy = table_drop_point([xyz(v) for v in dest.aabb], xyz(obj.aabb_extent), center()[:2],
                                   (math.sin(yaw), -math.cos(yaw)), obstacles)
         halfheight = float(obj.aabb_extent[2]) / 2

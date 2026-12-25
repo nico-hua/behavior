@@ -21,6 +21,9 @@ _FIELDS = {
     "place_in": _PLACEMENT_FIELDS,
     "release": {},
     "look_at_gripper": {},
+    "look_at": {"target": ("target",)},
+    "get_gripper_state": {},
+    "retract": {},
 }
 _PUBLIC_FIELDS = ("phase", "arm_joint_positions", "gripper_joint_positions",
                   "base_command", "gripper_command")
@@ -71,7 +74,7 @@ def look_target(step):
     return target
 
 
-def parse_skill_step(step):
+def parse_skill_step(step, *, stations=None):
     if not isinstance(step, dict):
         raise TypeError("A skill step must be a JSON object")
     skill = _identifier(step.get("skill"))
@@ -90,7 +93,7 @@ def parse_skill_step(step):
             raise ValueError(f"{skill} requires exactly one of " + ", ".join(aliases))
         value = step[present[0]]
         if skill == "navigate":
-            values[field] = navigation_station(value)
+            values[field] = navigation_station(value, stations)
         else:
             if _identifier(value) is None:
                 raise ValueError(f"{present[0]} must be a nonempty string")
@@ -115,7 +118,7 @@ class RobotSkillExecutor:
     """
 
     def __init__(self, adapter, event_path: Path, monitors=(), max_steps=600, timeout_s=120,
-                 cancel_requested=None):
+                 cancel_requested=None, event_context=None):
         if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 0:
             raise ValueError("max_steps must be a nonnegative integer")
         if (isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float))
@@ -128,6 +131,7 @@ class RobotSkillExecutor:
         self.max_steps = max_steps
         self.timeout_s = timeout_s
         self.cancel_requested = cancel_requested
+        self.event_context = event_context or {}
         self._lock = threading.Lock()
 
     def navigate(self, target):
@@ -147,20 +151,35 @@ class RobotSkillExecutor:
 
     def execute_step(self, step):
         """Submit a plan step and return its terminal result, including validation errors."""
+        with self._lock:
+            commands = self.control_steps(step)
+            try:
+                action = next(commands)
+                while True:
+                    try:
+                        raw = self.adapter.hold_position() if action is None else self.adapter.step(action)
+                    except Exception as exc:
+                        action = commands.throw(exc)
+                    else:
+                        action = commands.send(raw)
+            except StopIteration as done:
+                return done.value
+
+    def control_steps(self, step):
+        """Yield one command per tick (None = brake), receiving the post-tick measurement."""
         validation_error = None
         try:
-            skill, target, object_id = parse_skill_step(step)
+            skill, target, object_id = parse_skill_step(step, stations=getattr(self.adapter, "stations", None))
         except (TypeError, ValueError) as exc:
             validation_error = exc
             raw = step if isinstance(step, dict) else {}
             skill = _identifier(raw.get("skill"))
             target = _identifier(raw.get("target"))
             object_id = _identifier(raw.get("object", raw.get("object_id")))
-        with self._lock:
-            return self._execute(skill, target, object_id, validation_error)
+        return (yield from self._execute(skill, target, object_id, validation_error))
 
     def _event(self, ctx, **details):
-        event = {"record_scope": "local_diagnostics", "timestamp": _utc_now(),
+        event = {**self.event_context, "record_scope": "local_diagnostics", "timestamp": _utc_now(),
                  "event": ctx["status"], **ctx, **details}
         line = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         with self.event_path.open("a", encoding="utf-8") as stream:
@@ -219,7 +238,7 @@ class RobotSkillExecutor:
             failure = validation_error
             if failure is None:
                 try:
-                    self._drive(ctx, deadline, samples, monitor_errors)
+                    yield from self._drive(ctx, deadline, samples, monitor_errors)
                 except Exception as exc:
                     failure = exc
             ctx["end_step"] = self.adapter.step_count
@@ -252,7 +271,7 @@ class RobotSkillExecutor:
                 # Check between complete control ticks: each yielded command has
                 # already been applied, including the current gripper setpoint.
                 if self.cancel_requested is not None and self.cancel_requested():
-                    last = self._public_observation(self.adapter.hold_position())
+                    last = self._public_observation((yield None))
                     ctx["end_step"] = self.adapter.step_count
                     ctx["steps"] = ctx["end_step"] - ctx["start_step"]
                     ctx["phase"] = last["phase"]
@@ -273,7 +292,7 @@ class RobotSkillExecutor:
                 # generator from a skill that needs one step beyond its budget.
                 if ctx["steps"] >= self.max_steps:
                     raise TimeoutError(f"Skill exceeded its budget of {self.max_steps} simulation steps")
-                raw = self.adapter.step(action)
+                raw = yield action
                 ctx["end_step"] = self.adapter.step_count
                 ctx["steps"] = ctx["end_step"] - ctx["start_step"]
                 last = self._public_observation(raw)

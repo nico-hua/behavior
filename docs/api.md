@@ -1,0 +1,337 @@
+# Behavior 接口手册 · Linux / Bash
+
+在运行 `behavior_runtime serve` 的 Linux 服务器上执行。日常下发自然语言任务、查执行结果、调整全景视角和重置场景都用 **18080**。需要读取相机原图或单独调试机器人技能时，使用 **18765**。
+
+- [准备与接口速查](#start)
+- [提交任务、查看 DAG 和执行进度](#tasks)
+- [查看场景、机器人和 WebRTC](#scene)
+- [重置场景](#reset)
+- [仿真调试、Stretch 与 Franka 动作](#sim)
+- [高架交接场景验收](high-shelf-transfer.md)
+- [常见问题](#errors)
+
+<a id="start"></a>
+
+## 1. 准备与接口速查
+
+在同一个 Bash 终端执行。后续命令复用 `API` 和 `SIM`，用 `jq` 格式化 JSON、提取 ID。若服务未启动，先按[启动说明](../README.md)加载场景。
+
+```bash
+cd /home/yousatech/behavior
+conda activate behavior
+API=http://127.0.0.1:18080
+SIM=http://127.0.0.1:18765
+curl -fsS "$API/health" | jq .
+```
+
+`ok=true` 表示中心 HTTP 服务可用。提交执行任务前查看 **`ready=true`**。加载期间看 `simulation_ready`，模型配置看 `planner_configured`、`agent_configured`，忙碌时看 `busy` 和 `active_task_id`。这些配置标记不会验证外部模型是否能正常推理。
+
+| 中心接口                    | 用途                                 | 正常响应 |
+| --------------------------- | ------------------------------------ | -------- |
+| `GET /health`             | 检查就绪状态和活动任务               | 200      |
+| `POST /tasks`             | 提交一条指令，可选择仅规划           | 202      |
+| `GET /tasks`              | 查询近期任务                         | 200      |
+| `GET /tasks/{id}`         | 查看 DAG、节点状态和最终结果         | 200      |
+| `GET /tasks/{id}/events`  | 分页查询调度、工具调用和上报事件     | 200      |
+| `POST /tasks/{id}/cancel` | 请求取消当前任务                     | 202      |
+| `GET /scene`              | 查看物体位置、关系、机器人和场景会话 | 200      |
+| `GET /robots`             | 查看各机器人的状态和活动子任务       | 200      |
+| `GET /stream`             | 查询 WebRTC 地址和端口               | 200      |
+| `PUT /viewer/camera`      | 调整全景相机                         | 202      |
+| `POST /reset`             | 恢复场景和全部机器人                 | 202      |
+| `GET /resets/{id}`        | 查看重置结果                         | 200      |
+
+**HTTP 202 只表示已受理。** 提交后按返回的 ID 查询终态。新开终端时重新设置变量，可用 `GET /tasks` 找回任务 ID。
+
+<a id="tasks"></a>
+
+## 2. 提交任务、查看 DAG 和执行进度
+
+### 2.1 提交指令 · POST /tasks
+
+以下两个示例任选一个。一个场景同时只接受一条指令，指令内部可调度多台机器人并行执行。
+
+| JSON 字段     | 类型         | 说明                                                                      |
+| ------------- | ------------ | ------------------------------------------------------------------------- |
+| `task`      | 字符串，必填 | 去掉首尾空白后为 1～4096 个字符。也可用 `instruction`，两个字段选一个   |
+| `plan_only` | 布尔值，可选 | 默认 `false`，规划成功后立即执行。`true` 只调用中心模型生成并归档计划 |
+
+**规划并执行。** 以下指令适用于[双机示例场景](../configs/scenes/rs_int_dual.yaml)。成功后将本次运行 ID 保存在 `$ID`。
+
+```bash
+ID=$(curl -sS "$API/tasks" -H 'Content-Type: application/json' \
+  -d '{"task":"让两台机器人各自观察夹爪，最后由 robot_1 汇总两份结果。"}' \
+  | jq -er '.id // error(tostring)') && echo "ID=$ID"
+```
+
+**仅规划。** 此示例也会生成一个新的 `ID`。如需执行，重新提交指令并设 `plan_only=false`，中心会重新生成计划。
+
+```bash
+ID=$(curl -sS "$API/tasks" -H 'Content-Type: application/json' \
+  -d '{"task":"将蓝桌上的易拉罐放入垃圾桶。","plan_only":true}' \
+  | jq -er '.id // error(tostring)') && echo "ID=$ID"
+```
+
+受理响应包含 `id`、`status`、`plan_only`、`started_at`，响应头 `Location` 指向 `/tasks/{id}`。若没有打印 ID，先检查报错和近期任务。连接中断时不要直接重复提交，以免重复执行。
+
+### 2.2 近期任务与详情 · `GET /tasks`、`GET /tasks/{id}`
+
+```bash
+# 最近 10 次运行。limit 默认 20，范围 1～200
+curl -fsS "$API/tasks?limit=10" | jq '.runs'
+
+# 查看完整响应，包括本次指令、计划、各节点执行结果
+curl -fsS "$API/tasks/$ID" | jq .
+
+# 单独查看 DAG。规划完成前 plan 可能为 null
+curl -fsS "$API/tasks/$ID" | jq '.plan.tasks'
+
+# 查看各节点的机器人、上报摘要和失败原因
+curl -fsS "$API/tasks/$ID" | jq '.tasks | to_entries[] |
+  {node_id: .key, robot_id: .value.robot_id, task_id: .value.task_id,
+   status: .value.status, summary: .value.summary, failure_reason: .value.failure_reason}'
+```
+
+`plan.tasks[]` 中的 `id` 是图内节点名，`depends_on` 为直接前置节点名。顶层 `tasks` 按节点名索引，节点内的 `task_id` 用于机器人上报和轨迹关联。查询、取消整条指令始终使用 **提交时的 `$ID`**。
+
+### 2.3 持续跟踪到终态
+
+```bash
+while [ -n "$ID" ]; do
+  result=$(curl -fsS "$API/tasks/$ID") || break
+  jq '{status,summary,error}' <<<"$result"
+  case "$(jq -r '.status' <<<"$result")" in
+    planning|running|cancelling) sleep 2 ;;
+    *) break ;;
+  esac
+done
+```
+
+| 运行状态                                    | 含义                                                       |
+| ------------------------------------------- | ---------------------------------------------------------- |
+| `planning` / `running` / `cancelling` | 规划中 / 执行中 / 正在停止                                 |
+| `planned`                                 | 仅规划完成，未派发机器人                                   |
+| `succeeded`                               | 所有节点成功                                               |
+| `failed`                                  | 规划或执行失败。查看 `error` 和节点的 `failure_reason` |
+| `cancelled` / `interrupted`             | 已取消 / 控制进程中断后恢复了记录                          |
+
+顶层 `summary` 统计各状态的节点数量，文字结果在各节点的 `summary` 中。节点失败会停止派发，未执行节点标为 `skipped`，系统不自动重规划。`Ctrl+C` 只停止本地轮询。
+
+### 2.4 查询事件 · `GET /tasks/{id}/events`
+
+`after` 默认为 0，只返回 `seq > after` 的事件。`limit` 默认 100，范围 1～1000。连续执行下方第二段命令可获取增量事件。
+
+```bash
+AFTER=0
+```
+
+```bash
+if page=$(curl -fsS "$API/tasks/$ID/events?after=$AFTER&limit=100"); then
+  jq '.events[]' <<<"$page"
+  AFTER=$(jq -r --argjson prev "$AFTER" '.events[-1].seq // $prev' <<<"$page")
+fi
+```
+
+默认归档路径为 `records/runs/$ID/`。计划见 `planning/dag.json`，最终结果见 `result.json`。执行过物理动作的节点可在 `tasks/<task_id>/simulation/trajectory.jsonl` 查看轨迹。
+
+**高架接力示例**  先确认 `GET /health` 的 `scene_id` 为 `high_shelf_transfer`，水瓶在高架上。下面的指令会真实执行。
+
+```bash
+ID=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
+  -d '{"task":"请把高架上的水瓶送到客厅的绿色目标桌上，保持水瓶直立。"}' | jq -er .id)
+curl -fsS "$API/tasks/$ID" | jq '{id,status,plan,tasks,error}'
+curl -fsS "$API/tasks/$ID/events?limit=1000" | jq '.events[] | select(.event=="placement_check")'
+curl -fsS "$API/scene" | jq '.objects[] | select(.id=="water_bottle") | {on,held_by,aabb_center_m}'
+```
+
+`plan.tasks[].placement` 记录本段的物品和目标台面。每次成功放置后，`placement_check` 记录验证结果及多帧的倾斜角、落点偏移、持有者和固定臂撤离状态。完成后可用 `python -B -m tests.verify_handoff "$ID" --offline` 核对磁盘记录。
+
+### 2.5 取消任务 · `POST /tasks/{id}/cancel`
+
+只在希望终止当前任务时执行。取消会停止后续派发并通知正在执行的机器人。收到 `cancelling` 后继续查询，直到任务进入终态。
+
+```bash
+curl -sS -X POST "$API/tasks/$ID/cancel" | jq .
+curl -fsS "$API/tasks/$ID" | jq '{status,summary,error}'
+```
+
+<a id="scene"></a>
+
+## 3. 查看场景、机器人和 WebRTC
+
+```bash
+# 完整场景快照及当前会话
+curl -fsS "$API/scene" | jq .
+
+# 哪些物体在桌面、容器或机器人夹爪中
+curl -fsS "$API/scene" | jq '.objects[] | {id,name,position_m,on,inside,held_by}'
+
+# 全部机器人，或只查一台
+curl -fsS "$API/robots" | jq .
+curl -fsS "$API/robots" | jq '.robot_1 | {position_m,yaw_rad,busy,agent_task_id,active_action_id}'
+
+# Isaac Sim WebRTC Streaming Client 连接参数
+curl -fsS "$API/stream" | jq '{server,signal_port,signal_transport,media_port,media_transport,extension_enabled}'
+```
+
+`position_m` 是实时世界坐标，单位为米。`agent_task_id` 对应当前 DAG 子任务，`active_action_id` 对应当前物理动作。Agent 思考时可能有子任务但没有物理动作。
+
+### 调整全景相机 · PUT /viewer/camera
+
+`camera_eye` 和 `camera_target` 是必填的三维世界坐标，不能重合。`focal_length_mm` 为正数，默认 12.5。下例使用双机场景的全景视角，只影响观察画面，不改变机器人头部或腕部相机。
+
+```bash
+curl -sS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
+  -d '{"camera_eye":[0.26,0.83,2.05],"camera_target":[0.26,-0.26,0.42],"focal_length_mm":7.4}' | jq .
+curl -fsS "$API/scene" | jq '.viewer'
+```
+
+核对 `viewer.id` 与返回的请求 ID，等待 `viewer.status` 变为 `succeeded`。此处只保留最近一次调整。要在下次启动时保留视角，修改场景 YAML 中的 `stream`。
+
+<a id="reset"></a>
+
+## 4. 重置场景
+
+**重置会恢复全部机器人和物体的初始状态。** 先确认没有任务或动作在执行，历史任务仍可查询。重置使用独立的 `RESET_ID`。
+
+```bash
+RESET_ID=$(curl -sS -X POST "$API/reset" | jq -er '.id // error(tostring)') &&
+  echo "RESET_ID=$RESET_ID"
+```
+
+```bash
+curl -fsS "$API/resets/$RESET_ID" | jq '{status,result,error}'
+curl -fsS "$API/health" | jq '{ready,busy,requires_reset,detail}'
+```
+
+`queued` 和 `running` 表示重置未结束。等待 `succeeded` 并确认服务重新就绪。若为 `failed`，检查 `result.restoration.checkpoints` 和 `error`。
+
+<a id="sim"></a>
+
+## 5. 仿真调试接口 · 18765
+
+此端口只接受本机请求。路径不要加尾斜杠或查询参数。**手动动作会直接改变仿真状态，请勿与中心下发的任务混用。** 日常任务取消、重置和调视角优先使用 18080。
+
+### 5.1 场景、机器人和相机
+
+用 `GET /scene/state` 确认机器人 ID。要调试第二台机器人，把 `RID` 改成 `robot_2` 后重新设置 `ROBOT`。
+
+```bash
+RID=robot_1
+ROBOT="$SIM/robots/$RID"
+curl -fsS "$SIM/health" | jq .
+curl -fsS "$SIM/scene/state" | jq '{scene_id,session,tick,reset_count,robots}'
+curl -fsS "$ROBOT/status" | jq .
+curl -fsS "$ROBOT/pose" | jq .
+```
+
+`GET /robots/{rid}/cameras/{name}` 返回 JPEG，`name` 可取 `head` 或 `wrist`。以下命令将两张图片保存到新建的临时目录。响应头 `X-Sample-Id` 和 `X-Captured-At` 记录帧序号和采集时间。
+
+```bash
+FRAMES=$(mktemp -d)
+curl -fsS -D - "$ROBOT/cameras/head" -o "$FRAMES/head.jpg"
+curl -fsS -D - "$ROBOT/cameras/wrist" -o "$FRAMES/wrist.jpg"
+echo "$FRAMES"
+```
+
+### 5.2 提交、查询与取消单个动作
+
+`POST /robots/{rid}/actions` 每次接收一个技能。以下动作会让机器人转头看向夹爪。手动调试时省略 `context`，从响应的顶层 `id` 提取动作 ID。
+
+```bash
+ACTION_ID=$(curl -sS "$ROBOT/actions" -H 'Content-Type: application/json' \
+  -d '{"skill":"look_at_gripper"}' | jq -er '.id // error(tostring)') &&
+  echo "ACTION_ID=$ACTION_ID"
+```
+
+```bash
+# 查询时保持 ROBOT 与提交时一致
+curl -fsS "$ROBOT/actions/$ACTION_ID" | jq '{status,request,result,error}'
+```
+
+动作可能处于 `queued`、`running` 或 `cancelling`，终态为 `succeeded`、`failed`、`timed_out` 或 `cancelled`。如需取消**刚才手动提交且还没完成**的动作，执行下方命令并复查动作状态。
+
+```bash
+curl -sS -X POST "$ROBOT/actions/$ACTION_ID/cancel" | jq .
+```
+
+### 5.3 Stretch 动作请求体
+
+将下列 JSON 之一替换到 `POST /robots/{rid}/actions` 示例的 `-d` 中。物体 ID 和目标角色取自当前场景。示例使用 [Stretch 技能配置](../configs/robot_types/stretch/skills.yaml) 和双机布局。
+
+| 动作     | JSON 请求体                                                           | 说明                           |
+| -------- | --------------------------------------------------------------------- | ------------------------------ |
+| 朝向夹爪 | `{"skill":"look_at_gripper"}`                                       | 转动头部相机                   |
+| 指定视角 | `{"skill":"look","pan_deg":0,"tilt_deg":-30}`                       | 绝对角度，至少指定一个轴       |
+| 直行     | `{"skill":"move_base","distance_m":0.1}`                            | 绝对值 0.10～0.20 米，负值后退 |
+| 旋转     | `{"skill":"rotate_base","angle_deg":-10}`                           | 绝对值 5～30 度，负值右转      |
+| 导航     | `{"skill":"navigate","target":"blue_table"}`                        | 目标需为导航工位               |
+| 抓取     | `{"skill":"pick","target":"can"}`                                   | 夹爪空闲，目标已对齐           |
+| 放到台面 | `{"skill":"place_on","object":"can","target":"brown_table"}`        | 已持有易拉罐并抵达棕桌         |
+| 放入容器 | `{"skill":"place_in","object":"water_bottle","target":"trash_bin"}` | 已持有水瓶并抵达垃圾桶         |
+| 松爪     | `{"skill":"release"}`                                               | 在当前位置松开夹爪             |
+
+`observe` 和 `get_robot_pose` 是 Agent 读取相机和位姿的工具，对应 5.1 的 GET 请求。`report_task_result` 由 Agent 在进程内调用，没有单独的 HTTP 接口。
+
+### 5.4 Franka 腕部相机与机械臂动作
+
+在高架场景中，`franka_1` 仅有 `wrist` 相机，`stretch_1` 有 `head` 和 `wrist` 两路。以下直接操作用于空闲时的技能调试，会绕开中心调度。发送下一条指令前应先查到上一条 `succeeded`。
+
+```bash
+ARM="$SIM/robots/franka_1"
+curl -fsS "$ARM/cameras/wrist" -o /tmp/franka-wrist.jpg
+ACTION=$(curl -fsS "$ARM/actions" -H 'Content-Type: application/json' \
+  -d '{"skill":"get_gripper_state"}' | jq -er .id)
+curl -fsS "$ARM/actions/$ACTION" | jq '{status,feedback:.result.api_result,error}'
+```
+
+| 操作 | POST 请求体 |
+|---|---|
+| 查看高架 | `{"skill":"look_at","target":"high_shelf"}` |
+| 读取夹持和撤离状态 | `{"skill":"get_gripper_state"}` |
+| 从高架侧向取瓶 | `{"skill":"pick","target":"water_bottle"}` |
+| 放稳、松爪并撤回 | `{"skill":"place_on","object":"water_bottle","target":"handoff_table"}` |
+| 仅撤回空爪 | `{"skill":"retract"}` |
+| 原地松爪 | `{"skill":"release"}` |
+
+### 5.5 直接调整仿真视角与重置
+
+仅在独立调试仿真时使用。两组命令与中心接口作用于同一个世界，无需重复执行。
+
+```bash
+curl -sS -X PUT "$SIM/viewer/camera" -H 'Content-Type: application/json' \
+  -d '{"camera_eye":[0.26,0.83,2.05],"camera_target":[0.26,-0.26,0.42],"focal_length_mm":7.4}' | jq .
+curl -fsS "$SIM/scene/state" | jq '.viewer'
+```
+
+**以下命令会重置整个仿真。** 在 18765 上，全场重置结果通过 `/actions/{id}` 查询，单机动作结果通过 `/robots/{rid}/actions/{id}` 查询。
+
+```bash
+SIM_RESET_ID=$(curl -sS -X POST "$SIM/reset" | jq -er '.id // error(tostring)') &&
+  curl -fsS "$SIM/actions/$SIM_RESET_ID" | jq '{status,result,error}'
+```
+
+<a id="errors"></a>
+
+## 6. 常见问题
+
+| 现象                                        | 检查方法                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `curl: (7)`                               | 先用 `bash behavior.sh status` 查看进程，用 `ss -lnt '( sport = :18080 or sport = :18765 )'` 检查监听端口       |
+| 400 / 415 / 422                             | 检查 JSON、`Content-Type: application/json`、字段类型和技能参数。布尔值用 `true` 或 `false`，不加引号         |
+| 404                                         | 核对端口和 ID 类型，确认机器人存在。仿真动作与重置记录只在当前会话内短期保留                                        |
+| 409                                         | 查 `/health` 和 `/robots`。场景忙碌、资源冲突或取消已结束的任务都可能返回冲突                                   |
+| 503                                         | 检查场景加载、会话、配置摘要及模型配置。查看 `runtime/behavior.log` 和 `records/sessions/<session>/console.log` |
+| 节点 `unknown` 或 `requires_reset=true` | 动作结果未确认，先查任务事件和机器人状态，确认停止后通过中心重置场景                                                |
+
+排查错误时用 `curl -i -sS` 查看 HTTP 状态码和响应正文。中心通常用 `detail` 返回原因，仿真接口通常用 `error`。以下命令可直接查看两个运行中服务的路由清单。
+
+```bash
+for BASE in "$API" "$SIM"; do
+  echo "$BASE"
+  curl -fsS "$BASE/openapi.json" | jq -r '.paths | to_entries[] |
+    .key as $path | .value | keys[] | "\(ascii_upcase) \($path)"'
+done
+```
+
+对应源码见[中心 API](../behavior_runtime/api.py)和[仿真 API](../stretch_vlm_agent/api/fleet.py)。

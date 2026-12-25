@@ -82,7 +82,7 @@ async def _empty_command(request, operation):
         raise _Problem(400, f"{operation.capitalize()} accepts an empty body or an empty JSON object")
 
 
-def create_app(api):
+def base_app():
     app = FastAPI(title="Stretch Robot & VLM Agent", version="1.0", redirect_slashes=False,
                   redoc_url=None, swagger_ui_oauth2_redirect_url=None)
 
@@ -108,6 +108,12 @@ def create_app(api):
         if exc.status_code in (404, 405):
             return JSONResponse({"error": "Unknown endpoint"}, status_code=404)
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+    return app
+
+
+def create_app(api):
+    app = base_app()
 
     @app.get("/health", tags=["Robot"])
     async def robot_health():

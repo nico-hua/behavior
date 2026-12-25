@@ -1,0 +1,30 @@
+type: franka
+description: 七自由度 Franka Panda 固定臂，配平行双指夹爪与腕部 RGB 相机。
+implementation:
+  controller: franka
+  agent: franka_vlm
+cameras:
+  wrist: {link: eef_link}
+simulation:
+  model: franka
+  end_effector: gripper
+  fixed_base: true
+  obs_modalities: [proprio, rgb]
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs: {image_width: 640, image_height: 480}
+  grasping_mode: sticky
+  action_normalize: false
+  # Side approach. The last two values are the finger joints, in metres.
+  reset_joint_pos: [0.90, -1.25, -0.69, -2.02, -1.09, 2.57, -2.10, 0.04, 0.04]
+  controller_config:
+    arm_0:
+      name: JointController
+      motor_type: position
+      use_delta_commands: false
+      command_input_limits: null
+      use_impedances: false
+    gripper_0:
+      name: MultiFingerGripperController
+      mode: binary
+      motor_type: position

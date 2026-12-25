@@ -1,5 +1,7 @@
 # Stretch 交互式仿真服务
 
+> 本文介绍旧版独立服务。多机器人统一场景、中心 API 和 WebRTC 的启动与调用请看[根目录说明](../README.md)。两套入口会占用相同端口，请勿同时启动。
+
 Stretch 在 OmniGibson 场景中运行。通过同一个 HTTP 入口，可以向 VLM Agent 提交自然语言任务，也可以直接控制机器人。工作站上的 Isaac Sim WebRTC Streaming Client 可用来观看同一场景。
 
 | 想做什么                                             | 文档                                 |
@@ -55,7 +57,7 @@ cd /home/yousatech/behavior/stretch_vlm_agent
 ./service.sh status
 ```
 
-状态中 `ready` 为 `true` 表示场景已加载，`busy` 为 `false` 时可以提交技能或场景重置。机器人和 Agent 在服务器上共用的 HTTP 地址为 `http://127.0.0.1:18765`。在工作站的 **Isaac Sim WebRTC Streaming Client** 中连接 `10.192.48.82` 即可观看，信令使用 TCP 49100，媒体使用 UDP 47998。
+状态中 `ready` 为 `true` 表示场景已加载，`busy` 为 `false` 时可以提交技能或场景重置。机器人和 Agent 在服务器上共用的 HTTP 地址为 `http://127.0.0.1:18765`。在工作站的 **Isaac Sim WebRTC Streaming Client** 中连接 `10.192.48.203` 即可观看，信令使用 TCP 49100，媒体使用 UDP 47998。
 
 在服务空闲时，用场景管理命令 `POST /reset` 可以在同一进程里重做演示。重置成功后，Stretch 回到启动时的待命位姿，底盘静止、伸缩臂收回、夹爪张开，易拉罐回到蓝桌，水瓶回到棕桌。可通过 `GET /scene/objects` 查看两件物品重置后的位姿。WebRTC 客户端可保持连接。
 

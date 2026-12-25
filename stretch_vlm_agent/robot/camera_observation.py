@@ -9,10 +9,12 @@ from PIL import Image
 class RobotCameras:
     """Encode the latest rendered frames without advancing the simulation."""
 
-    def __init__(self, robot):
+    def __init__(self, robot, cameras=None):
         self.sensors = {}
         self.unavailable = set()
-        for name, link in (("head", "eyes"), ("wrist", "eef_link")):
+        mounts = cameras if cameras is not None else {"head": {"link": "eyes"}, "wrist": {"link": "eef_link"}}
+        for name, spec in mounts.items():
+            link = spec["link"]
             key = f"{robot.name}:{link}:Camera:0"
             if key not in robot.sensors:
                 raise ValueError(f"Missing configured RGB camera {key}")

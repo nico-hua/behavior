@@ -164,6 +164,62 @@ class SceneResetTests(unittest.TestCase):
         patch.dict(sys.modules, {"omnigibson.object_states": shim}).start()
         self.fixture = Fixture()
 
+    def test_fleet_reset_restores_all_robots_and_custom_relations_once(self):
+        from robot.reset_scene import FleetReset
+        left, right = self.fixture, Fixture()
+        adapters = {"left": left, "right": right}
+        calls = []
+        class World:
+            def dump_state(self, serialized=False):
+                return {k: f.dump_state() for k, f in adapters.items()}
+
+            def load_state(self, state, serialized=False):
+                calls.append("load")
+                for k, f in adapters.items():
+                    f.load_state(state[k])
+
+        def idle():
+            for f in adapters.values():
+                f.step(f.command())
+
+        def measure():
+            return [{"id": "prop", "on": ["desk"] if left.support == left.source else [],
+                     "position_m": left.can.xyz.copy()}]
+        scene = SimpleNamespace(objects={"prop": {"initial_relations": {"on": "desk"}}})
+        runtime = SimpleNamespace(adapters=adapters, env=SimpleNamespace(scene=World()), idle=idle, measure=measure)
+        reset = FleetReset(runtime, scene)
+        for f in adapters.values():
+            f.disturb()
+        self.assertTrue(reset.restore()["success"])
+        self.assertEqual(calls, ["load"])
+        self.assertEqual(right.grip, 1.)
+        self.assertEqual(right.control_steps, 12)
+        left.bad_settle = True
+        self.assertFalse(reset.restore()["success"])
+
+    def test_fleet_reset_accepts_fixed_arm_without_head_or_base_controls(self):
+        from robot.reset_scene import FleetReset
+
+        arm = self.fixture
+        del arm.head_target, arm.base_cmd, arm.nav_goal
+        world = SimpleNamespace(adapters={"arm": arm}, env=arm, measure=lambda: [],
+                                idle=lambda: arm.step((tuple(arm.q), arm.grip)))
+        scene = SimpleNamespace(objects={})
+        reset = FleetReset(world, scene)
+        arm.q[0], arm.grip = .11, -1.
+        self.assertTrue(reset.restore()["success"])
+        self.assertEqual((arm.q, arm.grip), ([.5], 1.))
+        self.assertFalse(hasattr(arm, "head_target") or hasattr(arm, "base_cmd"))
+
+        arm.extra = {"target": [1., 2.]}
+        arm.capture_controls = lambda: {"extra": arm.extra}
+        arm.restore_controls = lambda state: setattr(arm, "extra", state["extra"])
+        reset = FleetReset(world, scene)
+        for _ in range(2):
+            arm.extra["target"][0] = 100.
+            self.assertTrue(reset.restore()["success"])
+            self.assertEqual(arm.extra["target"], [1., 2.])
+
     def test_repeatable_reset_releases_before_restoring_and_reapplies_startup_targets(self):
         f = self.fixture
         resetter = SceneReset.capture(f, f)

@@ -1,0 +1,111 @@
+version: 1
+scene:
+  id: high_shelf_transfer
+  description: >
+    高架在固定机械臂一侧，只有固定臂能取下高处物品。
+    蓝色交接桌是两个工作空间的共同操作面，位于 Stretch 通道旁。
+    绿色目标桌在通道另一端。交接物品应直立放在交接桌中心，前一台机器人撤离后再接取。
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment:
+  action_frequency: 30
+  physics_frequency: 120
+  automatic_reset: false
+render: {viewer_width: 960, viewer_height: 720}
+objects:
+- id: arm_stand
+  name: 机械臂固定支架
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.21, 0.21, 0.755]
+    rgba: [0.16, 0.21, 0.28, 1]
+    position: [-0.08, -0.86, 0.3775]
+- id: shelf_back
+  name: 高架背板
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.055, 0.40, 1.465]
+    rgba: [0.28, 0.17, 0.09, 1]
+    position: [0.59, -1.10, 0.7325]
+- id: high_shelf
+  name: 高架
+  description: 高 1.50 米，只有固定臂能够从侧面抓取架上物体。
+  roles: [surface]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.34, 0.40, 0.035]
+    rgba: [0.72, 0.39, 0.12, 1]
+    position: [0.45, -1.10, 1.4825]
+- id: water_bottle
+  name: 水瓶
+  max_tilt_deg: 12.0
+  description: 可从瓶身两侧夹持的红色水瓶，瓶盖为白色。
+  roles: [graspable]
+  initial_relations: {'on': high_shelf}
+  simulation:
+    type: DatasetObject
+    category: bottle_of_water
+    model: atvnqy
+    position: [0.42, -1.10, 1.585]
+- id: handoff_table
+  name: 蓝色交接桌
+  placement_radius_m: 0.045
+  description: 两台机器人共同可达的中转桌，中心用于交接。
+  roles: [surface, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.42, 0.42, 0.51]
+    rgba: [0.09, 0.34, 0.68, 1]
+    position: [0.42, -0.62, 0.255]
+- id: destination_table
+  name: 绿色目标桌
+  description: 客厅的送达点，仅 Stretch 能导航到达。
+  roles: [surface, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.48, 0.42, 0.51]
+    rgba: [0.12, 0.49, 0.30, 1]
+    position: [-0.85, -0.62, 0.255]
+robots:
+- id: franka_1
+  type: franka
+  description: 在支架上固定，负责高架和交接桌间的取放。
+  position: [-0.08, -0.86, 0.76]
+  workspace:
+    reachable_surfaces: [high_shelf, handoff_table]
+- id: stretch_1
+  type: stretch
+  description: 沿通道运输物品，无法接触高架。
+  position: [-0.45, 0, 0.02]
+  workspace:
+    reachable_surfaces: [handoff_table, destination_table]
+stream:
+  camera_eye: [0.77, 1.10, 1.65]
+  camera_target: [-0.08, -0.57, 0.85]
+  focal_length_mm: 10.5

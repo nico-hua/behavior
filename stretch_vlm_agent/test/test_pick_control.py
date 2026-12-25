@@ -43,6 +43,7 @@ class PickRecoveryTests(unittest.TestCase):
                                 controller_action_idx={"base": [0, 1], "camera": [2, 3],
                                                        "arm_0": list(range(4, 12)), "gripper_0": [12]},
                                 action_dim=13, get_joint_positions=lambda: self.joints,
+                                get_joint_velocities=lambda: torch.zeros_like(self.joints),
                                 finger_links={"0": []}, is_grasping=self.is_grasping)
         env = SimpleNamespace(robots=[robot], step=self.step,
                               scene=SimpleNamespace(object_registry=lambda kind, name: obj))

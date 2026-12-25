@@ -69,6 +69,16 @@ class LookControlTests(unittest.TestCase):
             list(self.adapter.actions("look", target={"pan_deg": 25.}))
         torch.testing.assert_close(self.adapter.command()[self.control["camera"]], self.pos[self.camera])
 
+    def test_stable_positions_with_noisy_instantaneous_velocity(self):
+        self.adapter.robot.get_joint_velocities = lambda: torch.ones(14) * .12
+        self.perform({"pan_deg": -90., "tilt_deg": -65.})
+
+    def test_oscillation_within_absolute_tolerance_does_not_pass(self):
+        steps = self.adapter.actions("look", target={"pan_deg": 0.})
+        with self.assertRaises(TimeoutError):
+            for i, _ in enumerate(steps):
+                self.pos[8] = math.radians(.7 if i % 2 else -.7)
+
     def test_extreme_to_extreme_completes_within_executor_budget(self):
         self.perform({"pan_deg": math.degrees(-3.9), "tilt_deg": math.degrees(.79)})
         target = self.perform({"pan_deg": math.degrees(1.5), "tilt_deg": math.degrees(-1.53)})

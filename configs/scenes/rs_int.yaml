@@ -1,0 +1,90 @@
+version: 1
+scene:
+  id: rs_int
+  description: 蓝桌、棕桌和垃圾桶的室内工作区
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment:
+  action_frequency: 30
+  physics_frequency: 120
+  automatic_reset: false
+render:
+  viewer_width: 640
+  viewer_height: 480
+task:
+  type: DummyTask
+objects:
+- id: blue_table
+  name: 蓝桌
+  roles: [navigation_station, surface]
+  approach:
+    offset_xy: [0, 0.62]
+    yaw_deg: 0
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.4, 0.42, 0.5]
+    fixed_base: true
+    rgba: [0.28, 0.4, 0.55, 1]
+    position: [-0.09, -0.62, 0.25]
+- id: can
+  name: 易拉罐
+  roles: [graspable]
+  initial_relations:
+    'on': blue_table
+  simulation:
+    type: DatasetObject
+    category: can_of_soda
+    model: itolcg
+    position: [-0.09, -0.62, 0.578]
+- id: trash_bin
+  name: 垃圾桶
+  roles: [navigation_station, container]
+  approach:
+    offset_xy: [0, 0.62]
+    yaw_deg: 0
+  simulation:
+    type: DatasetObject
+    category: trash_can
+    model: wkxtxh
+    bounding_box: [0.33, 0.33, 0.4]
+    fixed_base: true
+    position: [0.92, -0.62, 0.2]
+- id: brown_table
+  name: 棕桌
+  roles: [navigation_station, surface]
+  approach:
+    offset_xy: [0, 0.62]
+    yaw_deg: 0
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.42, 0.42, 0.51]
+    fixed_base: true
+    rgba: [0.38, 0.3, 0.22, 1]
+    position: [0.42, -0.62, 0.255]
+- id: water_bottle
+  name: 水瓶
+  roles: [graspable]
+  initial_relations:
+    'on': brown_table
+  simulation:
+    type: DatasetObject
+    category: bottle_of_water
+    model: atvnqy
+    position: [0.55, -0.62, 0.595]
+robots:
+- id: robot_1
+  type: stretch
+  description: Stretch 移动操作机器人
+  position: [-0.85, 0, 0.02]
+  orientation: [0, 0, 0, 1]

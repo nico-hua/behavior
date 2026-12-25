@@ -1,0 +1,121 @@
+# Behavior 多机器人规划与仿真
+
+从仓库根目录启动。一个控制进程提供 FastAPI、中心规划器和每台机器人的 VLM Agent。单独的仿真进程加载一个 OmniGibson 场景，在 Kit 主线程把所有机器人的动作合并为一次 `env.step`，并提供原生 WebRTC 画面。规划器与 Agent 直接在同一进程下发任务和接收上报。只有仿真接口使用本机 HTTP。
+
+## 高架水瓶接力
+
+[高架交接场景](configs/scenes/high_shelf_transfer.yaml) 中，Franka 从 1.50 m 高架上取下水瓶，放在蓝色交接桌中央并撤回。中心确认水瓶已放稳后，Stretch 接手并送往绿色目标桌。详见[启动、验收和回放](docs/high-shelf-transfer.md)及[接口手册](docs/api.md)。
+
+## 在 Linux 服务器运行
+
+```bash
+ssh -p 35622 yousatech@10.192.48.203
+cd /home/yousatech/behavior
+conda activate behavior
+python -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml
+bash behavior.sh start --scene configs/scenes/rs_int_dual.yaml --planner-use-vlm
+bash behavior.sh status
+curl -sS http://127.0.0.1:18080/health
+```
+
+`check` 校验配置并打印场景摘要，不启动 GPU。脚本默认使用 GPU 1，`--gpu 0` 可指定其他 GPU。前台方式为 `python -m behavior_runtime serve` 加相同参数。默认场景是 [单机 Rs_int](configs/scenes/rs_int.yaml)。双机样例使用 [rs_int_dual.yaml](configs/scenes/rs_int_dual.yaml)。运行环境包含 Python 3.11、OmniGibson 3.9.1、Isaac Sim 5.1 和所需资产。[requirements.txt](requirements.txt) 只列出控制端依赖。脚本还用到 Linux 的 flock、/proc 和支持 pidfd 的系统 Python 3。
+
+- `status` 表示进程是否在运行。初次加载需要等待，`/health` 的 `simulation_ready` 表示仿真就绪，`ready` 表示可以接收新的执行请求，`active_task_id` 标识当前任务。
+- `bash behavior.sh stop` 请求中心停止，中心会取消正在执行的任务并回收它启动的仿真。等待 `status` 显示停止后再切换配置。重复 `start` 不会替换现有实例。日志见 `runtime/behavior.log` 和 `records/sessions/<session>/console.log`。
+- 已有同版本独立仿真时可用 `--attach --sim-port 18765`，并保持 `--scene` 与 `--records` 一致。附加模式退出不会停止独立仿真。单个世界只运行一个控制端。不要同时启动旧独立服务或多个 Uvicorn worker。
+- 机器人沿用 `stretch_vlm_agent/.env` 的 `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`，需要兼容 Chat Completions、图像输入和工具调用。可配置 `AGENT_MAX_STEPS` 和 `AGENT_TASK_TIMEOUT`（秒）。
+- `--planner-use-vlm` 让中心显式复用上面的模型配置。要用独立模型，去掉该选项，在 `central_planner/.env` 或 `--env-file` 指定文件中设置 `PLANNER_BASE_URL`、`PLANNER_MODEL`、`PLANNER_API_KEY`，可选 `PLANNER_TIMEOUT` 和 `PLANNER_JSON_MODE=true`。模型地址需包含服务要求的版本前缀，代码会追加 `/chat/completions`。环境变量优先。不要提交密钥。
+- 启动服务不会请求模型。提交任务后，中心模型接收指令和场景状态，执行时各 Agent 将相机画面与反馈发送到配置的 VLM。
+
+## 从工作站访问
+
+中心默认监听服务器 `127.0.0.1:18080`。接口没有内置鉴权，建议使用 SSH 隧道。可用 `--host`、`--port` 变更监听地址和端口。
+
+```bash
+ssh -N -L 18080:127.0.0.1:18080 -p 35622 yousatech@10.192.48.203
+```
+
+保持隧道打开，访问 [交互式文档](http://127.0.0.1:18080/docs)。在 **Isaac Sim WebRTC Streaming Client** 中直接连接 `10.192.48.203`，工作站需要能访问服务器的 TCP 49100 信令和 UDP 47998 媒体端口。中心 HTTP 隧道不会转发 WebRTC 媒体。使用 `GET /stream` 查看实际配置，跨主机部署时设置 `--webrtc-ip`，可选 `--signal-port` 和 `--media-port`。WebRTC 连接由 Isaac Sim 提供。扩展启用和端口监听并不保证客户端网络可达。
+
+## 下发与跟踪任务
+
+以下命令用 Bash 调用中心 API，默认执行。只想先看计划时给请求增加 `"plan_only":true`。每次提交生成独立的运行 ID，只有成功验证依赖关系的计划才能执行。
+
+```bash
+API=http://127.0.0.1:18080
+curl -fsS "$API/robots"
+ID=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
+  -d '{"task":"让两台机器人各自观察夹爪，最后由 robot_1 汇总两份结果。"}' \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -fsS "$API/tasks/$ID"
+curl -fsS "$API/tasks/$ID/events?after=0&limit=100"
+```
+
+| 方法与路径                                   | 行为                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /health`、`GET /stream`             | 就绪状态、模型是否配置、活动任务、WebRTC 地址与端口                                                     |
+| `GET /scene`、`GET /robots`              | 实时场景、物体关系、机器人姿态和当前子任务                                                              |
+| `PUT /viewer/camera`                       | 临时设置全景视角。返回 202，查看 `/scene` 的 `viewer.status` 确认生效。机器人头部和腕部相机不受影响 |
+| `POST /tasks`                              | 字段为 `task` 和可选 `plan_only`。返回 202、`id` 和响应头 `Location`                            |
+| `GET /tasks?limit=20`、`GET /tasks/{id}` | 近期任务和运行详情，包含 `plan`、各节点 `tasks`、`summary` 及 `error`                           |
+| `GET /tasks/{id}/events?after=0&limit=100` | 按 `seq` 递增分页。下一次传入上页最后的 `seq`                                                       |
+| `POST /tasks/{id}/cancel`                  | 取消规划或停止下发并通知活动机器人。取消请求被接受后仍需查询终态                                        |
+| `POST /reset`、`GET /resets/{id}`        | 空闲时恢复全场初始快照并校验，返回 202 及查询路径，保留历史记录                                         |
+
+```bash
+curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
+  -d '{"camera_eye":[0.26,0.83,2.05],"camera_target":[0.26,-0.26,0.42],"focal_length_mm":7.4}'
+```
+
+一个场景同时接受一条用户指令，图内允许并发。忙碌时返回 409，模型缺失或场景摘要不符时返回 503。初始状态为 `planning`，执行中为 `running`，取消中为 `cancelling`。终态包括 `planned`（仅规划）、`succeeded`、`failed`、`cancelled` 和 `interrupted`。若有动作结果未确认，节点为 `unknown`，`/health` 中 `requires_reset` 为真。确认现场安全后重置或重启场景，不会自动重放动作。
+
+## 配置和扩展
+
+1. 从 `configs/scenes/` 复制场景 YAML。修改 `scene.simulation.scene_model` 等 OmniGibson 参数，以及 `environment`、`render`、`task`。新场景需要可用的模型资产、可通行地图、物体空间和合适的 `stream` 观察视角。
+2. `objects` 的每项定义唯一 `id`、显示名、`roles` 和 `simulation` 参数。位置按米给出。可抓物用 `graspable`，台面用 `surface`，容器用 `container`。导航工位要加 `navigation_station` 和 `approach`，其中 `offset_xy` 为相对物体中心的世界坐标偏移，`yaw_deg` 为抵达朝向。其他角色有 `obstacle`、`observable`。
+3. 物体实际摆位取自 `simulation.position`。`initial_relations` 的 `on`、`inside` 用于启动和重置校验，需与摆位相符。每次规划重新读取当前的支撑、包含、夹持关系。
+4. `robots` 按实例声明 `id`、`type`、分工说明、`position` 和单位四元数 `orientation`（xyzw）。增加同型号机器人只需新增实例并选择不碰撞的出生位置。双机样例让两台 Stretch 分别负责蓝桌和棕桌。
+5. `configs/robot_types/<type>/robot.yaml` 指定控制器、Agent 实现、相机挂点和仿真参数。[型号技能文件](configs/robot_types/stretch/skills.yaml) 定义技能说明、参数、限制与目标角色。缺少所需角色的技能不会暴露给模型。修改场景或型号后重启。
+6. 已接入 Stretch 和 [Franka Panda](configs/robot_types/franka/skills.yaml)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号时在 `behavior_runtime/skills.py` 定义控制器技能签名，在 `simulation.py`、`runtime.py` 注册仿真适配器和 Agent，并配置相机、控制目标和复位逻辑。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
+
+## 调度和追溯
+
+[规划器](central_planner/fleet.py) 按场景描述、当前实体状态、型号技能和用户任务生成一次 DAG。节点有四个基础字段。放到台面的搬运节点还可声明 `placement`，指定物品 `object` 和目标表面 `target`，供中心核对实际落点。示例中两个节点并行，第三个节点等两份结果都成功才会运行。
+
+```json
+{
+  "tasks": [
+    {"id":"left","robot_id":"robot_1","description":"查看蓝桌 blue_table","depends_on":[]},
+    {"id":"right","robot_id":"robot_2","description":"查看棕桌 brown_table","depends_on":[]},
+    {"id":"join","robot_id":"robot_1","description":"汇总观察结果","depends_on":["left","right"]}
+  ]
+}
+```
+
+[拓扑调度器](central_planner/fleet_scheduler.py) 校验节点、机器人和依赖关系。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](behavior_runtime/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
+
+默认归档根目录为 `records/`，可用 `--records` 指定。
+
+| 位置                                    | 内容                                                                                                            |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `behavior.sqlite3`                    | 会话、任务、节点、动作和事件索引，重启后可查                                                                    |
+| `runs/<run_id>/`                      | 用户请求、场景快照、解析后的配置、事件和汇总结果 `result.json`                                                |
+| `runs/<run_id>/planning/`             | 规划提示词、脱敏的模型响应、校验结果及通过校验的 `dag.json`                                                   |
+| `runs/<run_id>/tasks/<task_id>/`      | 节点输入、报告、消息与观测图片，Linux 下 `simulation` 链接到相应仿真记录                                      |
+| `sessions/<session>/`                 | 初始状态、配置、控制台日志、全景最新帧及重置记录                                                                |
+| `sessions/<session>/tasks/<task_id>/` | `trajectory.jsonl` 按动作逐步保存底盘姿态、头部、机械臂和夹爪关节、控制指令，另存技能事件、物理检查及动作结果 |
+
+用 `run_id`、`node_id`、`task_id`、`robot_id`、`action_id` 关联记录。只有执行物理动作时才产生逐步轨迹。保留完整 `records` 目录以便归档查阅。模型密钥不应写入场景文件。记录含任务文本与图像，应限制访问和监控磁盘使用。
+
+## 验证
+
+```bash
+python -B -m unittest discover -s tests -t .
+(cd stretch_vlm_agent && python -B -m unittest discover -s test -t .)
+```
+
+在专用且空闲的仿真中，可额外运行下列集成测试。测试使用本地脚本模型和临时控制端，不请求真实模型。它会实际转动机器人头部，验证调度、结果上报、失败停派及轨迹关联。临时控制端的测试记录随测试结束清理，仿真动作保留在对应 session 内。测试时不要并行提交其他任务。
+
+```bash
+python -B -m tests.verify_fleet_sim --scene configs/scenes/rs_int_dual.yaml --records records
+```

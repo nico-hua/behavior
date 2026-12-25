@@ -1,5 +1,7 @@
 # 多机器人中心规划 Agent
 
+> 本文介绍旧版独立服务。多机器人统一场景、中心 API 和 WebRTC 的启动与调用请看[根目录说明](../README.md)。两套入口会占用相同端口，请勿同时启动。
+
 中心规划器接收一条自然语言指令，读取场景和机器人状态，调用一次大模型生成任务有向无环图（DAG）。程序校验整张图后，按依赖和资源占用派发子目标。机器人本地 Agent 负责具体操作，例如导航、对齐、抓取和松爪。
 
 全部命令从 `behavior` 仓库根目录运行。中心规划器使用独立的 Python 环境即可，无需导入 OmniGibson 或 Stretch 的 Python 包。
@@ -80,7 +82,7 @@ cd ..
 
 ### 通过 HTTP 向中心规划器提交任务
 
-用户统一访问中心规划器的 **18766** 端口。原有 **18765** 端口留给中心规划器读取场景、下发子任务和查询 Stretch 状态。
+用户统一访问中心规划器的 **18080** 端口。原有 **18765** 端口留给中心规划器读取场景、下发子任务和查询 Stretch 状态。
 
 在仓库根目录启动常驻服务，保持终端运行。
 
@@ -94,7 +96,7 @@ python -m central_planner serve
 python -m central_planner serve --config central_planner/examples/simulated.json
 ```
 
-服务默认监听 `http://127.0.0.1:18766`，可打开 [交互式接口文档](http://127.0.0.1:18766/docs) 调试。支持 `--host`、`--port`、`--config`、`--env-file` 和下文的轮询、超时与归档选项。修改配置文件后重启服务。当前服务没有内置身份认证，建议保持本机监听。远程访问可以使用 SSH 端口转发。
+服务默认监听 `http://127.0.0.1:18080`，可打开 [交互式接口文档](http://127.0.0.1:18080/docs) 调试。支持 `--host`、`--port`、`--config`、`--env-file` 和下文的轮询、超时与归档选项。修改配置文件后重启服务。当前服务没有内置身份认证，建议保持本机监听。远程访问可以使用 SSH 端口转发。
 
 | HTTP 请求 | 用途 |
 | --- | --- |
@@ -105,7 +107,7 @@ python -m central_planner serve --config central_planner/examples/simulated.json
 另开终端。以下 Bash 示例使用 `curl` 提交指令，`plan_only` 设为 `true` 时只规划，不会下发机器人任务。
 
 ```bash
-API=http://127.0.0.1:18766
+API=http://127.0.0.1:18080
 curl -sS "$API/health"
 curl -i -X POST "$API/tasks" -H 'Content-Type: application/json' \
   -d '{"task":"请把水瓶放入垃圾桶","plan_only":true}'
@@ -114,7 +116,7 @@ curl -i -X POST "$API/tasks" -H 'Content-Type: application/json' \
 正式执行时省略 `plan_only` 或设为 `false`。下面的 Bash 示例使用 `jq` 自动提取 ID 并轮询到终态。
 
 ```bash
-API=http://127.0.0.1:18766
+API=http://127.0.0.1:18080
 reply=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
   -d '{"task":"请把水瓶放入垃圾桶"}') &&
 id=$(echo "$reply" | jq -er .id) &&
@@ -131,7 +133,7 @@ done
 PowerShell 也可以直接提交并查询。
 
 ```powershell
-$api = 'http://127.0.0.1:18766'
+$api = 'http://127.0.0.1:18080'
 $body = @{ task = '请把水瓶放入垃圾桶' } | ConvertTo-Json
 $job = Invoke-RestMethod -Method Post -Uri "$api/tasks" -ContentType 'application/json; charset=utf-8' -Body $body
 Invoke-RestMethod -Uri "$api/tasks/$($job.id)" | ConvertTo-Json -Depth 12

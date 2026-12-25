@@ -206,3 +206,91 @@ class SceneReset:
             report["failure_stage"] = stage
             report["error"] = f"{type(exc).__name__}: {exc}"
         return report
+
+
+class FleetReset:
+    """One warmed scene dump, one restore, and checks on each robot and object."""
+
+    def __init__(self, world, scene):
+        self.world, self.scene = world, scene
+        self.targets = {}
+        for rid, adapter in world.adapters.items():
+            if hasattr(adapter, "capture_controls"):
+                self.targets[rid] = _owned(adapter.capture_controls())
+            else:
+                self.targets[rid] = {name: _owned(getattr(adapter, name))
+                                     for name in ("q", "grip", "head_target", "base_cmd", "nav_goal")
+                                     if hasattr(adapter, name)}
+        self.baseline = self._sample()
+        bad = self._failed(self.baseline)
+        if bad:
+            raise ValueError(f"Invalid warmed scene baseline: {bad}")
+        self.saved = _owned(world.env.scene.dump_state(serialized=False))
+
+    def _sample(self):
+        robots = {}
+        for rid, a in self.world.adapters.items():
+            r = a.robot
+            sticky = ("_ag_obj_constraints", "_ag_obj_constraint_params", "_ag_obj_in_hand", "_ag_release_counter")
+            robots[rid] = {**_body(r), "joints": _numbers(r.get_joint_positions()),
+                           "speeds": _numbers(r.get_joint_velocities()),
+                           "empty": all(r.is_grasping(arm=arm).name == "FALSE"
+                                        and all(getattr(r, key)[arm] is None for key in sticky)
+                                        for arm in r.arm_names)}
+        return {"robots": robots, "objects": {o["id"]: o for o in self.world.measure()}}
+
+    def _failed(self, now):
+        bad = []
+        for rid, current in now["robots"].items():
+            a = self.world.adapters[rid]
+            base = self.baseline["robots"][rid]
+            if not current["empty"] or a.grip <= 0 or any(getattr(a, "base_cmd", ())):
+                bad.append(rid + ".idle")
+            if (_tilt(current["quat_xyzw"]) > UPRIGHT_TOLERANCE_RAD or
+                    _rotation_error(current["quat_xyzw"], base["quat_xyzw"]) > LIMITS["base_rotation_error_rad"]):
+                bad.append(rid + ".orientation")
+            for name, key in (("xyz_m", "base_position_error_m"),
+                              ("linear_velocity_m_s", "base_linear_velocity_error_m_s"),
+                              ("angular_velocity_rad_s", "base_angular_velocity_error_rad_s")):
+                if math.dist(current[name], base[name]) > LIMITS[key]:
+                    bad.append(rid + "." + name)
+            for i, (name, joint) in enumerate(a.robot.joints.items()):
+                rev = joint.joint_type == "RevoluteJoint"
+                delta = current["joints"][i] - base["joints"][i]
+                error = abs(math.remainder(delta, math.tau) if rev else delta)
+                speed = abs(current["speeds"][i] - base["speeds"][i])
+                if (error > LIMITS["revolute_joint_error_rad" if rev else "prismatic_joint_error_m"]
+                        or speed > LIMITS["revolute_velocity_error_rad_s" if rev else "prismatic_velocity_error_m_s"]):
+                    bad.append(rid + "." + name)
+        for name, spec in self.scene.objects.items():
+            obj = now["objects"][name]
+            ref = self.baseline["objects"][name]
+            fixed = spec.get("simulation", {}).get("fixed_base", False)
+            if math.dist(obj["position_m"], ref["position_m"]) > (.001 if fixed else .015):
+                bad.append(name + ".position")
+            if "orientation_xyzw" in obj and _rotation_error(
+                    obj["orientation_xyzw"], ref["orientation_xyzw"]) > (.01 if fixed else .15):
+                bad.append(name + ".orientation")
+            for relation, target in spec["initial_relations"].items():
+                if target not in obj[relation]:
+                    bad.append(f"{name}.{relation}.{target}")
+        return bad
+
+    def restore(self):
+        for rid, adapter in self.world.adapters.items():
+            adapter.current_skill = adapter.current_skill_id = adapter.phase = None
+            state = _owned(self.targets[rid])
+            if hasattr(adapter, "restore_controls"):
+                adapter.restore_controls(state)
+            else:
+                for name, value in state.items():
+                    setattr(adapter, name, value)
+            for arm in adapter.robot.arm_names:
+                adapter.robot.release_grasp_immediately(arm=arm)
+        self.world.env.scene.load_state(state=_owned(self.saved), serialized=False)
+        checks = []
+        for i in range(1, SETTLE_STEPS + 1):
+            self.world.idle()
+            if i in CHECK_STEPS:
+                checks.append({"step": i, "failed_checks": self._failed(self._sample())})
+        return {"success": not any(row["failed_checks"] for row in checks), "checkpoints": checks}

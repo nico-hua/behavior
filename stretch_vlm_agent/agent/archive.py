@@ -87,7 +87,8 @@ class MessageArchive:
                 if index not in frames:
                     raise ValueError("Missing source frame for an image block")
                 camera, data = frames.pop(index)
-                if camera not in ("head", "wrist") or not isinstance(data, bytes) or not data:
+                if (not isinstance(camera, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", camera)
+                        or not isinstance(data, bytes) or not data):
                     raise ValueError("Invalid camera frame")
                 url = block.get("image_url", {}).get("url")
                 if url != "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii"):

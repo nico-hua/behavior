@@ -17,8 +17,6 @@ from robot.executor import look_target
 from robot.props import navigation_station
 
 
-_CAMERA_PATHS = {"/cameras/head": "head", "/cameras/wrist": "wrist"}
-_OBSERVATION_PATHS = {"/scene/objects", "/robot/pose", *_CAMERA_PATHS}
 _MAX_BODY = 8192
 _MAX_HISTORY = 128
 _OBJECT_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
@@ -58,7 +56,7 @@ def _object(value):
     return value
 
 
-def _request(value):
+def _request(value, *, stations=None):
     if not isinstance(value, dict):
         raise ValueError("Submit exactly one skill object")
     skill, keys = value.get("skill"), set(value)
@@ -69,7 +67,7 @@ def _request(value):
     if skill in ("release", "look_at_gripper") and keys == {"skill"}:
         return {"skill": skill}
     if skill == "navigate" and keys == {"skill", "target"}:
-        return {"skill": skill, "target": navigation_station(value["target"])}
+        return {"skill": skill, "target": navigation_station(value["target"], stations)}
     if skill == "pick" and keys in ({"skill", "target"}, {"skill", "object_id"}):
         return {"skill": skill, "target": _object(value.get("target", value.get("object_id")))}
     if skill in ("place_on", "place_in") and keys in (
@@ -88,13 +86,15 @@ class SkillAPI:
     Status and health requests read snapshots and never call into the simulator.
     """
 
-    def __init__(self, host="127.0.0.1", port=18765, *, agent_socket=AGENT_SOCKET):
+    def __init__(self, host="127.0.0.1", port=18765, *, agent_socket=AGENT_SOCKET,
+                 cameras=("head", "wrist")):
         if host not in ("localhost", "127.0.0.1"):
             raise ValueError("SkillAPI binds to IPv4 loopback only")
         if type(port) is not int or not 0 <= port <= 65535:
             raise ValueError("Invalid TCP port")
         self.host, self.port = "127.0.0.1", port
         self.agent_socket = agent_socket
+        self.cameras = frozenset(cameras)
         self._lock = threading.Lock()
         self._records = OrderedDict()
         self._active = self._latest = None
@@ -104,7 +104,7 @@ class SkillAPI:
         self._sample = None
         self._http = self._thread = None
 
-    def start(self):
+    def start(self, app_factory=None):
         with self._lock:
             if self._closed:
                 raise RuntimeError("The HTTP service has been closed")
@@ -113,7 +113,7 @@ class SkillAPI:
             import uvicorn
             from api.app import create_app
 
-            config = uvicorn.Config(create_app(self), host=self.host, port=self.port, http="h11",
+            config = uvicorn.Config((app_factory or create_app)(self), host=self.host, port=self.port, http="h11",
                                     ws="none", loop="asyncio", lifespan="off", proxy_headers=False,
                                     log_config=None, access_log=False, server_header=False,
                                     timeout_graceful_shutdown=10)
@@ -161,9 +161,9 @@ class SkillAPI:
                 raise ValueError("Publish objects, pose and images together")
             if any(key not in pose or pose[key] != objects.get(key) for key in ("sample_id", "captured_at")):
                 raise ValueError("Observation metadata must identify the same sample")
-            if any(name not in ("head", "wrist") or not isinstance(data, bytes) or not data
+            if any(name not in self.cameras or not isinstance(data, bytes) or not data
                    for name, data in images.items()):
-                raise ValueError("Expected nonempty JPEG bytes from head or wrist")
+                raise ValueError("Expected nonempty JPEG bytes from a configured camera")
             sample = (_json_copy(objects), _json_copy(pose), images.copy())
         with self._lock:
             if ready is not None:
@@ -187,7 +187,10 @@ class SkillAPI:
             return objects, ()
         if path == "/robot/pose":
             return pose, ()
-        data = images.get(_CAMERA_PATHS[path])
+        name = path.removeprefix("/cameras/")
+        if name not in self.cameras:
+            raise _Problem(404, "Unknown camera")
+        data = images.get(name)
         if data is None:
             raise _Problem(503, "Camera image is not ready")
         return data, (("X-Sample-Id", str(pose["sample_id"])), ("X-Captured-At", str(pose["captured_at"])))

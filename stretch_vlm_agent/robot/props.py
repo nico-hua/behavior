@@ -8,13 +8,13 @@ FIXTURE_NAMES = NAVIGATION_STATIONS
 TABLE_ALIASES = {"source_table": "blue_table", "target_table": "brown_table"}
 
 
-def navigation_station(target):
+def navigation_station(target, stations=None):
     """Resolve the navigation goal before allocating or executing a robot action."""
     if isinstance(target, str):
-        station = TABLE_ALIASES.get(target, target)
-        if station in NAVIGATION_STATIONS:
+        station = TABLE_ALIASES.get(target, target) if stations is None else target
+        if station in (NAVIGATION_STATIONS if stations is None else stations):
             return station
-    raise ValueError("navigate.target must be one of " + ", ".join(NAVIGATION_STATIONS))
+    raise ValueError("navigate.target must be one of " + ", ".join(NAVIGATION_STATIONS if stations is None else stations))
 
 
 def read_prop_relations(obj, tables, trash_bin):

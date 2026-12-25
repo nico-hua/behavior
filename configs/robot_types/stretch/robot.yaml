@@ -1,0 +1,55 @@
+type: stretch
+description: 差速底盘、单伸缩臂、双指夹爪、头部和腕部摄像头
+implementation:
+  controller: stretch
+  agent: stretch_vlm
+cameras:
+  head:
+    link: eyes
+  wrist:
+    link: eef_link
+simulation:
+  model: stretch
+  obs_modalities: [proprio, rgb]
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs:
+        image_width: 640
+        image_height: 480
+  grasping_mode: sticky
+  action_normalize: false
+  controller_config:
+    base:
+      name: DifferentialDriveController
+      command_input_limits: null
+    arm_0:
+      name: JointController
+      motor_type: position
+      use_delta_commands: false
+      command_input_limits: null
+      use_impedances: false
+    camera:
+      name: JointController
+      motor_type: position
+      use_delta_commands: false
+      command_input_limits: null
+    gripper_0:
+      name: MultiFingerGripperController
+      mode: binary
+      motor_type: position
+      closed_qpos: [0.14, 0.14]
+      isaac_kp: 7.0
+      isaac_kd: 0.45
+  link_physics_materials:
+    base_link:
+      static_friction: 0.025
+      dynamic_friction: 0.02
+      restitution: 0.0
+    link_left_wheel:
+      static_friction: 1.4
+      dynamic_friction: 1.2
+      restitution: 0.0
+    link_right_wheel:
+      static_friction: 1.4
+      dynamic_friction: 1.2
+      restitution: 0.0

@@ -35,7 +35,7 @@ def parse(argv):
             cmd.add_argument("--plan-file", type=Path, help="读取已有计划，跳过模型调用")
         if name == "serve":
             cmd.add_argument("--host", default="127.0.0.1")
-            cmd.add_argument("--port", type=int, default=18766)
+            cmd.add_argument("--port", type=int, default=18080)
         if name != "demo":
             cmd.add_argument("--config", type=Path, default=ROOT / "config.json")
             cmd.add_argument("--env-file", type=Path, default=ROOT / ".env")

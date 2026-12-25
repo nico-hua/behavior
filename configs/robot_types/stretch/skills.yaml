@@ -1,0 +1,73 @@
+limitations:
+  - 差速底盘无法横向平移，只能前进、后退和旋转。导航仅支持配置了接近位置的工位。
+  - 单伸缩臂一次搬运一件物体。仅抓取桌面上可达的可抓物，不从容器中取物。
+  - 抓取前用腕部图像确认对齐。搬运过程中保持夹持，抵达目标后再放置。
+skills:
+  observe:
+    description: 保持姿态，读取新一组 HEAD 和 WRIST 画面。可在缺帧或等待物体稳定时使用。
+    parameters: {}
+    read_only: true
+  get_robot_pose:
+    description: 读取底盘世界坐标（米）、四元数和航向 yaw_rad（弧度）。
+    parameters: {}
+    read_only: true
+  look_at_gripper:
+    description: 将头部相机转向夹爪工作区（水平 -90°、俯仰 -65°），在新工位建立观察基准。
+    parameters: {}
+  look:
+    description: 在基准视角上调整头部朝向，至少指定一个轴的绝对角度，未指定的轴保持原目标。
+    min_parameters: 1
+    parameters:
+      pan_deg:
+        type: number
+        required: false
+        minimum: -223.45354010102105
+        maximum: 85.94366926962348
+        description: 水平角（度），正值向左，负值向右。
+      tilt_deg:
+        type: number
+        required: false
+        minimum: -87.66254265501595
+        maximum: 45.26366581533504
+        description: 俯仰角（度），正值抬头，负值低头。
+  navigate:
+    description: 驱动底盘靠近指定工位。已知取物工位且尚未到位时，先导航到该工位。
+    parameters:
+      target: {type: object_ref, role: navigation_station, required: true, description: 导航工位 ID}
+  move_base:
+    description: 沿当前车身朝向短距离直行，停车后根据新的腕部图像判断是否对齐。
+    parameters:
+      distance_m:
+        type: number
+        required: true
+        minimum: -0.2
+        maximum: 0.2
+        min_abs: 0.1
+        description: 相对位移（米），正值前进，负值后退，绝对值为 0.10 至 0.20。
+  rotate_base:
+    description: 原地旋转底盘，机械臂和相机随之转动。停车后根据新的图像判断是否对齐。
+    parameters:
+      angle_deg:
+        type: number
+        required: true
+        minimum: -30
+        maximum: 30
+        min_abs: 5
+        description: 相对转角（度），正值左转，负值右转，绝对值为 5 至 30。
+  pick:
+    description: 夹爪空闲且目标在最新腕部画面中清晰、基本居中、进路通畅时抓取。成功后抬升并收臂。
+    parameters:
+      target: {type: object_ref, role: graspable, required: true, description: 要抓取的物体 ID}
+  place_on:
+    description: 持物到达目标台面后，伸臂、放下、松爪并撤回。要求台面存在可达空位。
+    parameters:
+      object: {type: object_ref, role: graspable, required: true, description: 正在夹持的物体 ID}
+      target: {type: object_ref, role: surface, required: true, description: 承接台面 ID}
+  place_in:
+    description: 持物到达目标容器后，对准开口、松爪并撤回。
+    parameters:
+      object: {type: object_ref, role: graspable, required: true, description: 正在夹持的物体 ID}
+      target: {type: object_ref, role: container, required: true, description: 接收容器 ID}
+  release:
+    description: 在当前位置张开夹爪。指定台面或容器时优先用相应的定点放置工具。
+    parameters: {}
