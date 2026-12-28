@@ -1,0 +1,1 @@
+"""Fetch kitchen worker plugin."""

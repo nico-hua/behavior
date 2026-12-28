@@ -1,0 +1,27 @@
+robot_type: turtlebot
+limitations:
+  - 专用巡检通道，不能进入会议室。禁止抓取和搬运物品。
+  - 须先在 sign_station 检查 access_sign，再返回等待位。只有绿牌且已让行才可放行。
+skills:
+  observe:
+    description: 读取巡检车最新前向视图。
+    parameters: {}
+    read_only: true
+  get_robot_pose:
+    description: 查询底盘实时位置。
+    parameters: {}
+    read_only: true
+  navigate:
+    description: 前往门口巡检工位。
+    parameters:
+      target: {type: object_ref, role: navigation_station, required: true, description: sign_station}
+  rotate_base:
+    description: 原地旋转，正值左转。
+    parameters:
+      angle_deg: {type: number, minimum: -90, maximum: 90, required: true, description: 旋转角度}
+  inspect_sign:
+    description: 在巡检位读取 access_sign 的三帧 RGB，返回 reading 为 green、red 或 unknown。
+    parameters: {}
+  return_home:
+    description: 返回侧方等待位并停车，确认 parked。
+    parameters: {}

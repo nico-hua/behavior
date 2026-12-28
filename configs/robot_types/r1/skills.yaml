@@ -1,0 +1,48 @@
+robot_type: r1
+limitations:
+  - 仅在直线打包工位之间横移。每次从备料位抓取一件商品，不能去高架和供料桌取货。
+  - 商品必须按水瓶、饼干盒、易拉罐的顺序逐件装箱。双臂属于同一实例，双臂搬运不可拆成两个节点。
+  - 整箱需要两侧同时夹紧，有物品缺失时禁止搬运。
+skills:
+  observe:
+    description: 获取头部与两支手臂的相机图像。
+    read_only: true
+    parameters: {}
+  get_robot_pose:
+    description: 查询底盘位置与朝向。
+    read_only: true
+    parameters: {}
+  get_gripper_state:
+    description: 查询左右臂各自的夹持物、已入箱物品 packed 和当前搬箱阶段。
+    read_only: true
+    parameters: {}
+  move_base_xy:
+    description: 空爪时在走廊内微调底盘，世界坐标系相对位移，单位米。
+    parameters:
+      dx: {type: number, required: true, minimum: -0.2, maximum: 0.2, description: X 方向增量}
+      dy: {type: number, required: true, minimum: -0.1, maximum: 0.1, description: Y 方向增量}
+  pick:
+    description: 从备料位取一件商品。自动横移并选用左臂或右臂俯抓，确认夹紧后抬起。
+    parameters:
+      target: {type: object_ref, role: graspable, required: true, description: 待装箱商品，不包括周转箱}
+  place_in:
+    description: 保持现有手臂夹持，移至周转箱，在指定空位放下商品，松爪并退出。
+    parameters:
+      object: {type: object_ref, role: graspable, required: true, description: 夹持中的商品}
+      target: {type: object_ref, role: container, required: true, description: 接收商品的周转箱}
+  grasp_container_bimanual:
+    description: 核对三件商品全部在箱内后对准周转箱，同步抓住左右侧壁。
+    parameters:
+      target: {type: object_ref, role: container, required: true, description: 已装好的周转箱}
+  lift_container:
+    description: 双臂同步抬起已抓牢的周转箱。
+    parameters: {}
+  carry_container:
+    description: 低速平移已抬起的周转箱至出货台上方，持续检查两爪和货物。
+    parameters:
+      target: {type: object_ref, role: surface, required: true, description: 出货台}
+  place_container:
+    description: 双臂同步将整箱放稳于出货台，松爪撤离并检查内容物。
+    parameters:
+      object: {type: object_ref, role: container, required: true, description: 持有的周转箱}
+      target: {type: object_ref, role: surface, required: true, description: 出货台}

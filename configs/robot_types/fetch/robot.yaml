@@ -1,0 +1,33 @@
+type: fetch
+description: Fetch 差速移动操作机器人，升降躯干、七轴机械臂、平行双指夹爪，配头部和腕部 RGB 相机。
+implementation: {controller: fetch, agent: vlm}
+cameras:
+  head: {link: eyes}
+  wrist: {link: eef_link}
+simulation:
+  model: fetch
+  fixed_base: false
+  obs_modalities: [proprio, rgb]
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs: {image_width: 640, image_height: 480}
+  grasping_mode: sticky
+  action_normalize: false
+  # Wheels, lift, head pan, shoulder pan, head tilt, remaining six arm joints, fingers.
+  reset_joint_pos: [0., 0., 0.31, -0.25, -0.88177, 0.68, 0.23150, -0.15970, 1.61669, -0.88389, -1.87007, -0.11339, 0.05, 0.05]
+  controller_config:
+    base:
+      name: DifferentialDriveController
+      command_input_limits: null
+    trunk: &joint
+      name: JointController
+      motor_type: position
+      use_delta_commands: false
+      command_input_limits: null
+      use_impedances: false
+    camera: *joint
+    arm_0: *joint
+    gripper_0:
+      name: MultiFingerGripperController
+      mode: binary
+      motor_type: position

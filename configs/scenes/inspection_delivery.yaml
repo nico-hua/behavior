@@ -1,0 +1,94 @@
+version: 1
+scene:
+  id: inspection_delivery
+  description: >
+    会议室入口巡检。巡检车在门外的侧向车道，从等待位前往 sign_station 用相机检查 access_sign，
+    读牌后必须退回等待位。只有本次读到绿牌且已停车才能放行；红牌或无法确定时报告原因并阻止配送。
+    Stretch 在放行前保持原位。规划时同时列出巡检和依赖巡检的配送节点，颜色由执行期间的读牌决定。
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment: {action_frequency: 30, physics_frequency: 120, automatic_reset: false}
+render: {viewer_width: 960, viewer_height: 720}
+objects:
+- id: supply_table
+  name: 工作台
+  roles: [navigation_station, surface, single_slot]
+  approach: {offset_xy: [0, 0.62]}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.42, 0.42, 0.51]
+    fixed_base: true
+    rgba: [0.22, 0.3, 0.55, 1]
+    position: [-0.95, -0.62, 0.255]
+- id: water_bottle
+  name: 水瓶
+  roles: [graspable]
+  initial_relations: {'on': supply_table}
+  max_tilt_deg: 12.0
+  simulation: {type: DatasetObject, category: bottle_of_water, model: atvnqy, position: [-0.95, -0.62, 0.595]}
+- id: meeting_table
+  name: 会议桌
+  roles: [navigation_station, surface, single_slot]
+  approach: {offset_xy: [0, 0.62]}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.46, 0.42, 0.51]
+    fixed_base: true
+    rgba: [0.53, 0.32, 0.18, 1]
+    position: [0.95, -0.62, 0.255]
+- id: sign_station
+  name: 门口巡检工位
+  description: 标牌下方的支架，面向门口的专用巡检道。
+  roles: [navigation_station, obstacle]
+  approach: {offset_xy: [-0.65, 0]}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.09, 0.18, 0.14]
+    fixed_base: true
+    rgba: [0.24, 0.24, 0.24, 1]
+    position: [0.4, 0.92, 0.07]
+- id: access_sign
+  name: 会议室门口的通行标识牌
+  roles: [observable, obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    fixed_base: true
+    scale: [0.035, 0.40, 0.34]
+    position: [0.4, 0.92, 0.31]
+    rgba: [0.015, 0.90, 0.015, 1]
+robots:
+- id: turtlebot_1
+  type: turtlebot
+  description: 仅巡检标识牌，巡检后必须用 return_home 让出入口。
+  position: [-1.0, 0.92, 0.025]
+  workspace: {reachable_surfaces: []}
+- id: stretch_1
+  type: stretch
+  description: 等待巡检放行后才能从工作台取水送至会议桌。
+  position: [-1.32, 0, 0.02]
+  workspace: {reachable_surfaces: [supply_table, meeting_table]}
+stream:
+  camera_eye: [-1.6, 2.0, 2.30]
+  camera_target: [0, 0.12, 0.35]
+  focal_length_mm: 8.8
+checkpoints:
+  inspect:
+    robot: turtlebot_1
+    actions: [navigate, inspect_sign, return_home]
+    state: {reading: green, parked: true}
+  deliver:
+    robot: stretch_1
+    after: [inspect]
+    actions: [pick, place_on]
+    placement: {object: water_bottle, target: meeting_table}

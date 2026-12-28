@@ -61,6 +61,8 @@ def run(scene, directory, api, running, og):
         poses = {rid: {**robot_pose(a.robot), "active_phase": a.phase,
                        "skill_steps": a.step_count} for rid, a in adapters.items()}
         for rid, adapter in adapters.items():
+            if hasattr(adapter, "public_state"):
+                poses[rid].update(adapter.public_state())
             if hasattr(adapter, "is_retracted"):
                 poses[rid]["retracted"] = bool(adapter.is_retracted())
         images = {rid: camera.capture() for rid, camera in cameras.items()}
@@ -78,6 +80,9 @@ def run(scene, directory, api, running, og):
             entry["restoration"] = result
             if result["success"]:
                 resets += 1
+                for adapter in adapters.values():
+                    if hasattr(adapter, "on_reset"):
+                        adapter.on_reset(resets)
                 publish()
                 usable = True
             return {**entry, "reset_count": resets, "success": result["success"]}
@@ -142,6 +147,12 @@ def main():
         gm.ENABLE_OBJECT_STATES = True
         gm.RENDER_VIEWER_CAMERA = True
         run(scene, directory, api, running, og)
+    except Exception:
+        # Isaac Sim can terminate the interpreter in shutdown() before Python
+        # prints the uncaught exception. Preserve the cause in console.log.
+        import traceback
+        traceback.print_exc()
+        raise
     finally:
         api.close()
         if og is not None and og.app is not None:

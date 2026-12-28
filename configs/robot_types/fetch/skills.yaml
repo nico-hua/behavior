@@ -1,0 +1,41 @@
+robot_type: fetch
+limitations:
+  - 仅支持已标定的柜前直线对接与台面侧抓。所有可达台面共用同一个底盘操作位，禁止持物移动底盘。
+  - 一次只抓一件物品。柜内牛奶必须先打开滑门，再用 pick_from_cabinet。普通 pick 用于暂存台。
+  - 仅在早餐桌两件物品均就位后才可关闭柜门。不得替代 Stretch 领取矿泉水。
+skills:
+  observe:
+    description: 获取当前视角的头部与腕部图像。
+    parameters: {}
+    read_only: true
+  get_robot_pose:
+    description: 查询底盘位置与朝向。
+    parameters: {}
+    read_only: true
+  navigate:
+    description: 仅限空爪对接。柜子、暂存台和牛奶放置区共用同一底盘位置。抓住牛奶后直接调用 place_on，禁止持物导航。
+    parameters:
+      target: {type: object_ref, role: navigation_station, required: true, description: 要对接的操作台面 ID}
+  get_cabinet_state:
+    description: 读取实时柜门行程、开闭状态、抓握物品和早餐桌放置状态。milk_ready 和 water_ready 分别表示牛奶和矿泉水已在各自的早餐桌区域。
+    parameters: {}
+    read_only: true
+  open_cabinet:
+    description: 空手抓住把手，沿导轨滑开柜门并释放，确认门已完全打开。
+    parameters: {}
+  close_cabinet:
+    description: 早餐桌上两件物品均到位后，空手抓住把手，将滑门关好并验证。
+    parameters: {}
+  pick_from_cabinet:
+    description: 确认柜门开启，从柜内支撑面侧抓牛奶，抬起并退出柜体。
+    parameters:
+      target: {type: object_ref, role: graspable, required: true, description: 柜内物品 ID}
+  pick:
+    description: 侧抓暂存台上的牛奶。不能用于柜内取物。
+    parameters:
+      target: {type: object_ref, role: graspable, required: true, description: 暂存台上的物品 ID}
+  place_on:
+    description: 将持有的物品直立放到指定台面，释放并退出。
+    parameters:
+      object: {type: object_ref, role: graspable, required: true, description: 正在夹持的物品 ID}
+      target: {type: object_ref, role: surface, required: true, description: 暂存台或早餐桌牛奶区 ID}

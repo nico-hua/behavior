@@ -1,0 +1,1 @@
+"""Freight transport worker plugin."""

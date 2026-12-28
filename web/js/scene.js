@@ -60,16 +60,38 @@ function entities(robots, objects) {
 function examples(scene, robots) {
   const select = $("examples");
   const choices = [new Option("填入示例", "")];
+  // These coordinated workcells require a complete handoff, not a single transfer.
+  const mission = {
+    dual_buffer_swap: ["双机器人物品交换", "请交换蓝桌上的易拉罐和棕桌上的水瓶，完成后两个中转台都要清空。"],
+    inspection_delivery: ["智能巡检与配送", "先看会议室门口的标识牌。绿色就送水，红色就停止配送并告诉我。看不清时也不要进入。"],
+    kitchen_preparation: ["厨房取物与备餐", "从储物柜取出牛奶，把牛奶和工作台上的矿泉水一起放到早餐桌，最后关好柜门。"],
+    warehouse_transport: ["智能仓储物流", "将高架上的商品运到出货区的绿色工作台，卸货后让运输机器人返回装货站。"],
+    collaborative_packing: ["多机器人协同装箱", "收集高架上的饮用水和工作台上的饼干盒、易拉罐，将它们装入蓝色周转箱，再把整箱搬到出货台。"],
+  }[scene.scene_id];
+  if (mission) choices.push(new Option(...mission));
   const ids = Object.keys(robots);
-  if (ids.length) {
+  if (!mission && ids.length) {
     choices.push(new Option("观察夹爪", "请让 " + ids.join("、") + " 分别观察自己的夹爪并汇报当前状态，无需移动或抓取。"));
     if (ids.length > 1) choices.push(new Option("并行观察并汇总",
       "请让 " + ids.join("、") + " 并行观察各自的夹爪，最后由 " + ids[0] + " 汇总所有结果。"));
   }
   const objects = scene.objects;
   const byId = new Map(objects.map(o => [o.id, o.name]));
+  const hotel = scene.scene_id === "hotel_turnover";
+  if (hotel) {
+    const on = (id, surface) => objects.some(o => o.id === id && !o.held_by && o.on?.includes(surface));
+    if (on("can", "destination_table")) {
+      if (on("water_bottle", "high_shelf")) {
+        choices.push(new Option("客房清理与补给", "请清走客厅绿色桌上的易拉罐，送到回收台。再把高架上的新水瓶直立放在绿色桌中央。"));
+      }
+      choices.push(new Option("易拉罐 → 回收台", "请把绿色目标桌上的易拉罐送到回收台。"));
+    } else if (on("can", "return_table") &&
+               (on("water_bottle", "high_shelf") || on("water_bottle", "handoff_table"))) {
+      choices.push(new Option("水瓶 → 绿色目标桌", "请把水瓶直立放到绿色目标桌中央。"));
+    }
+  }
   const destinations = objects.filter(o => o.roles?.includes("navigation_station"));
-  for (const obj of objects.filter(o => o.roles?.includes("graspable"))) {
+  for (const obj of objects.filter(o => !mission && !hotel && o.roles?.includes("graspable"))) {
     const source = obj.on?.[0];
     const target = destinations.find(o => o.roles.includes("container") && !obj.inside?.includes(o.id))
       || destinations.findLast(o => o.roles.includes("surface") && o.id !== source);

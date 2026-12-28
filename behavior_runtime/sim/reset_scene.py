@@ -77,7 +77,7 @@ def grasp_constraints(robot):
             "tracked_object_present": robot._ag_obj_in_hand[arm] is not None,
             "pending_release": robot._ag_release_counter[arm] is not None,
         }
-        for arm in getattr(robot, "arm_names", ())
+        for arm in getattr(robot, "_ag_obj_constraints", {})
     }
 
 
@@ -147,7 +147,7 @@ class FleetReset:
         for rid, adapter in self.world.adapters.items():
             adapter.current_skill = adapter.current_skill_id = adapter.phase = None
             adapter.restore_controls(_owned(self.targets[rid]))
-            for arm in getattr(adapter.robot, "arm_names", ()):
+            for arm in getattr(adapter.robot, "_ag_obj_constraints", {}):
                 adapter.robot.release_grasp_immediately(arm=arm)
         self.world.env.scene.load_state(state=_owned(self.saved), serialized=False)
         checks = []

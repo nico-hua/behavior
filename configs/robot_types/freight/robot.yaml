@@ -1,0 +1,34 @@
+type: freight
+description: 差速驱动运输车，前视 RGB 相机，固定载货盘，无机械臂。
+implementation:
+  controller: freight
+  agent: vlm
+cameras:
+  front:
+    link: eyes
+simulation:
+  model: freight
+  obs_modalities: [proprio, rgb]
+  action_normalize: false
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs:
+        image_width: 640
+        image_height: 480
+  controller_config:
+    base:
+      name: DifferentialDriveController
+      command_input_limits: null
+  link_physics_materials:
+    base_link:
+      static_friction: 0.025
+      dynamic_friction: 0.02
+      restitution: 0.0
+    l_wheel_link:
+      static_friction: 1.4
+      dynamic_friction: 1.2
+      restitution: 0.0
+    r_wheel_link:
+      static_friction: 1.4
+      dynamic_friction: 1.2
+      restitution: 0.0

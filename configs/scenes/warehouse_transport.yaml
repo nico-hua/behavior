@@ -1,0 +1,173 @@
+version: 1
+scene:
+  id: warehouse_transport
+  description: >
+    高架水瓶是待出货商品。Freight 的蓝色载货盘随车移动，固定臂只能在 A 站装车，Stretch 只能在 B 站卸货。
+    完整出货需依次执行五个独立节点，后一步必须依赖前一步：
+    freight_1 用 dock 在 dock_a 空载对接停稳；
+    franka_1 将 water_bottle 从 high_shelf 直立放到 freight_1_tray 中央并撤臂；
+    freight_1 用 transport 载货驶至 dock_b 停稳；
+    stretch_1 到 freight_1_tray 取瓶，直立放到 shipping_table 后收臂，留在出货桌工位；
+    freight_1 用 return_home 空载返回 dock_a。
+    只有两次机械臂放置需要 placement。两个 dock 是地面标记，不能放置物品。
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment:
+  action_frequency: 30
+  physics_frequency: 120
+  automatic_reset: false
+render: {viewer_width: 960, viewer_height: 720}
+checkpoints:
+  dock:
+    robot: freight_1
+    actions: [dock]
+    finish_at: dock_a
+    state: {dock: dock_a, braked: true, loaded: false}
+  load:
+    robot: franka_1
+    after: [dock]
+    actions: [pick, place_on]
+    placement: {object: water_bottle, target: freight_1_tray}
+    state: {retracted: true}
+  transport:
+    robot: freight_1
+    after: [load]
+    actions: [transport]
+    finish_at: dock_b
+    state: {dock: dock_b, braked: true, loaded: true}
+  unload:
+    robot: stretch_1
+    after: [transport]
+    actions: [pick, place_on]
+    placement: {object: water_bottle, target: shipping_table}
+    finish_at: shipping_table
+  return_home:
+    robot: freight_1
+    after: [unload]
+    actions: [return_home]
+    finish_at: dock_a
+    state: {dock: dock_a, braked: true, loaded: false}
+objects:
+- id: arm_stand
+  name: 机械臂固定支架
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.21, 0.21, 0.755]
+    fixed_base: true
+    rgba: [0.16, 0.21, 0.28, 1]
+    position: [-1.08, -0.86, 0.3775]
+- id: shelf_back
+  name: 高架背板
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.055, 0.40, 1.465]
+    fixed_base: true
+    rgba: [0.28, 0.17, 0.09, 1]
+    position: [-0.41, -1.26, 0.7325]
+- id: high_shelf
+  name: 装货区高架
+  description: 顶面高 1.50 米，仅固定臂可操作。
+  roles: [surface]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.34, 0.40, 0.035]
+    fixed_base: true
+    rgba: [0.72, 0.39, 0.12, 1]
+    position: [-0.55, -1.10, 1.4825]
+- id: water_bottle
+  name: 瓶装水
+  description: 本次出货的商品，运输中保持直立。
+  roles: [graspable]
+  max_tilt_deg: 12.0
+  initial_relations: {'on': high_shelf}
+  simulation:
+    type: DatasetObject
+    category: bottle_of_water
+    model: atvnqy
+    position: [-0.58, -1.10, 1.585]
+- id: dock_a
+  name: A 站
+  description: Freight 空载对接的装货站，也是空载返回的终点。
+  roles: [navigation_station]
+  approach: {offset_xy: [0, -0.35], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.26, 0.075, 0.008]
+    fixed_base: true
+    visual_only: true
+    rgba: [0.96, 0.57, 0.08, 1]
+    position: [-0.42, -0.35, 0.005]
+- id: dock_b
+  name: B 站
+  description: Freight 载货对接的卸货站。Stretch 取货应导航到载货盘。
+  roles: [navigation_station]
+  approach: {offset_xy: [0, -0.35], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.26, 0.075, 0.008]
+    fixed_base: true
+    visual_only: true
+    rgba: [0.58, 0.24, 0.82, 1]
+    position: [0.68, -0.35, 0.005]
+- id: freight_1_tray
+  name: 蓝色载货盘
+  description: 安装于 Freight 底盘，随车移动。A 站由固定臂放货，B 站停稳后 Stretch 导航到此处取货。
+  roles: [surface, navigation_station, single_slot]
+  placement_radius_m: 0.045
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.36, 0.34, 0.04]
+    fixed_base: false
+    rgba: [0.09, 0.34, 0.68, 1]
+    position: [-0.58, -0.62, 0.51]
+- id: shipping_table
+  name: 绿色出货工作台
+  description: 出货区的最终送达点，Stretch 卸货后在此工位收臂等待。
+  roles: [surface, navigation_station, single_slot]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    scale: [0.48, 0.42, 0.51]
+    fixed_base: true
+    rgba: [0.12, 0.49, 0.30, 1]
+    position: [1.35, -0.62, 0.255]
+robots:
+- id: franka_1
+  type: franka
+  description: 固定于左侧支架，仅在运输车停稳于 A 站时装货。
+  position: [-1.08, -0.86, 0.76]
+  workspace:
+    reachable_surfaces: [high_shelf, freight_1_tray]
+- id: freight_1
+  type: freight
+  description: 在 A、B 两站间沿直线运送整盘商品，任务结束后返回 A 站。
+  position: [-0.42, -0.70, 0.02]
+  workspace:
+    reachable_surfaces: []
+- id: stretch_1
+  type: stretch
+  description: 在 B 站从停稳的货车取下商品并送到绿色出货工作台。
+  position: [1.35, 0, 0.02]
+  workspace:
+    reachable_surfaces: [freight_1_tray, shipping_table]
+stream:
+  camera_eye: [0.60, 1.80, 1.96]
+  camera_target: [0.05, -0.60, 0.79]
+  focal_length_mm: 10.0

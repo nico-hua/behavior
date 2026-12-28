@@ -1,0 +1,33 @@
+type: r1
+description: Galaxea R1 全向底盘、四关节躯干、双六轴机械臂、双平行夹爪，具备俯抓装箱和同步搬箱能力。
+implementation: {controller: r1, agent: vlm}
+cameras:
+  head: {link: eyes}
+  left_wrist: {link: left_eef_link}
+  right_wrist: {link: right_eef_link}
+simulation:
+  model: r1
+  fixed_base: true  # R1 的全向底盘通过虚拟平移和偏航关节驱动
+  obs_modalities: [proprio, rgb]
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs: {image_width: 640, image_height: 480}
+  grasping_mode: sticky
+  action_normalize: false
+  # Six base joints, trunk, interleaved left/right arms, four fingers.
+  reset_joint_pos: [0, 0, 0, 0, 0, 0, 1.04, -2.08, -1.04, 0,
+                    0.0365, -0.0366, 2.5809, 2.5811, -1.6998, -1.7000,
+                    0.0204, -0.0360, 1.5475, -1.5475, -0.8737, 0.8814,
+                    0.05, 0.05, 0.05, 0.05]
+  controller_config:
+    base: {name: HolonomicBaseJointController, motor_type: velocity, command_input_limits: null}
+    trunk: &joint
+      name: JointController
+      motor_type: position
+      command_input_limits: null
+      use_delta_commands: false
+      use_impedances: false
+    arm_left: *joint
+    arm_right: *joint
+    gripper_left: &gripper {name: MultiFingerGripperController, mode: binary, motor_type: position}
+    gripper_right: *gripper

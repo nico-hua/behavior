@@ -1,0 +1,149 @@
+version: 1
+scene:
+  id: kitchen_preparation
+  description: >
+    Fetch 开柜后从 cabinet_shelf 抓 milk_carton，先放到 staging_table，保持门打开。
+    Stretch 同时把 supply_table 的 water_bottle 放到 breakfast_water，必须导航退回 supply_table 再上报。
+    以上两项都成功后 Fetch 从暂存台送牛奶到 breakfast_milk。
+    最后 Fetch 单独执行 close_cabinet 节点（ID 固定为 close_cabinet，无 placement）。共四个节点。
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment: {action_frequency: 30, physics_frequency: 120, automatic_reset: false}
+render: {viewer_width: 960, viewer_height: 720}
+objects:
+- id: kitchen_cabinet
+  name: 滑门储物柜
+  description: 固定柜体，沿水平导轨拉开柜门。柜内支撑面是 cabinet_shelf。
+  roles: [obstacle, observable]
+  simulation:
+    type: USDObject
+    usd_path: fetch_vlm_agent/assets/cabinet.usda
+    fixed_base: true
+    position: [-0.62, -0.80, 0.71]
+- id: cabinet_shelf
+  name: 柜内搁板
+  roles: [surface, navigation_station, single_slot]
+  approach: {offset_xy: [0.32, 0.80], yaw_deg: -90}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.26, 0.22, 0.58]
+    fixed_base: true
+    rgba: [0.54, 0.33, 0.14, 1]
+    position: [-0.62, -0.8, 0.29]
+- id: milk_carton
+  name: 盒装牛奶
+  description: 需拉开滑门后才能侧抓，先放到暂存台等待。
+  roles: [graspable]
+  initial_relations: {'on': cabinet_shelf}
+  max_tilt_deg: 12
+  simulation:
+    type: DatasetObject
+    category: milk_carton
+    model: icvmix
+    bounding_box: [0.055, 0.055, 0.146]
+    position: [-0.62, -0.80, 0.664]
+- id: staging_table
+  name: 牛奶暂存台
+  roles: [surface, navigation_station, single_slot]
+  approach: {offset_xy: [0, 0.8], yaw_deg: -90}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.26, 0.23, 0.58]
+    fixed_base: true
+    rgba: [0.18, 0.45, 0.85, 1]
+    position: [-0.30, -0.8, 0.29]
+- id: breakfast_milk
+  name: 早餐桌牛奶区
+  roles: [surface, navigation_station, single_slot]
+  approach: {offset_xy: [-0.32, 0.80], yaw_deg: -90}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.34, 0.30, 0.58]
+    fixed_base: true
+    rgba: [0.82, 0.59, 0.32, 1]
+    position: [0.02, -0.8, 0.29]
+- id: breakfast_water
+  name: 早餐桌矿泉水区
+  roles: [surface, navigation_station, single_slot]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.60, 0.42, 0.58]
+    fixed_base: true
+    rgba: [0.87, 0.65, 0.38, 1]
+    position: [0.50, -0.62, 0.29]
+- id: supply_table
+  name: 矿泉水工作台
+  roles: [surface, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    scale: [0.42, 0.42, 0.51]
+    fixed_base: true
+    rgba: [0.32, 0.26, 0.2, 1]
+    position: [1.23, -0.62, 0.255]
+- id: water_bottle
+  name: 矿泉水
+  roles: [graspable]
+  initial_relations: {'on': supply_table}
+  max_tilt_deg: 12
+  simulation:
+    type: DatasetObject
+    category: bottle_of_water
+    model: atvnqy
+    position: [1.23, -0.62, 0.595]
+robots:
+- id: fetch_1
+  type: fetch
+  description: 在柜前对接，操作柜门，取出牛奶暂存，送达牛奶后关门。
+  position: [-0.30, 0.12, 0.015]
+  orientation: [0, 0, -0.70710678, 0.70710678]
+  workspace: {reachable_surfaces: [cabinet_shelf, staging_table, breakfast_milk]}
+- id: stretch_1
+  type: stretch
+  description: 从矿泉水工作台取水，送到早餐桌矿泉水区后导航退回矿泉水工作台。
+  position: [1.54, 0, 0.02]
+  workspace: {reachable_surfaces: [supply_table, breakfast_water]}
+checkpoints:
+  stage_milk:
+    robot: fetch_1
+    placement: {object: milk_carton, target: staging_table}
+    actions: [open_cabinet, pick_from_cabinet, place_on]
+    state: {door_open: true}
+  serve_water:
+    robot: stretch_1
+    placement: {object: water_bottle, target: breakfast_water}
+    actions: [pick, place_on, navigate]
+    finish_at: supply_table
+  serve_milk:
+    robot: fetch_1
+    after: [stage_milk, serve_water]
+    placement: {object: milk_carton, target: breakfast_milk}
+    actions: [pick, place_on]
+    state: {door_open: true}
+  close_cabinet:
+    robot: fetch_1
+    after: [serve_milk, serve_water]
+    actions: [get_cabinet_state, close_cabinet]
+    state: {door_closed: true}
+stream:
+  camera_eye: [-0.6, 2.0, 2.0]
+  camera_target: [0.22, -0.5, 0.63]
+  focal_length_mm: 10.2

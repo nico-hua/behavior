@@ -114,6 +114,8 @@ class VLMWorker:
         goal = {"description": task["description"], "dependency_results": task.get("dependency_results", {})}
         if task.get("placement"):
             goal["placement"] = task["placement"]
+        if task.get("completion"):
+            goal["completion"] = task["completion"]
         instruction = json.dumps(goal, ensure_ascii=False)
         result = run_task(self.config, client, instruction, emit, archive, assignment=_Assignment(self, task))
         if "report" in result:

@@ -1,0 +1,16 @@
+type: turtlebot
+description: 配备前向 RGB 相机的差速巡检机器人，无夹爪
+implementation: {controller: turtlebot, agent: vlm}
+cameras:
+  front: {link: eyes}
+simulation:
+  model: turtlebot
+  obs_modalities: [proprio, rgb]
+  sensor_config:
+    VisionSensor:
+      sensor_kwargs: {image_width: 640, image_height: 480}
+  action_normalize: false
+  controller_config:
+    base:
+      name: DifferentialDriveController
+      command_input_limits: null

@@ -16,6 +16,11 @@ def validate_placements(scene, plan, snapshot):
     graph = {key: node.depends_on for key, node in nodes.items()}
     ancestors, previous = {}, {}
     initial = {row["id"]: row.get("on", []) for row in snapshot["objects"]}
+    # An exclusive surface must be cleared by a dependency, not just visited
+    # earlier in one possible topological order.
+    slots = {surface: {obj for obj, supports in initial.items() if surface in supports}
+             for surface in scene.by_role("single_slot")}
+    last_access = {}
     for key in TopologicalSorter(graph).static_order():
         node = nodes[key]
         ancestors[key] = set(node.depends_on)
@@ -25,8 +30,9 @@ def validate_placements(scene, plan, snapshot):
             continue
         obj, target = node.placement.object, node.placement.target
         robot = scene.robots[node.robot_id]
+        place_tool = "place_container" if obj in scene.by_role("container") else "place_on"
         if (obj == target or obj not in scene.by_role("graspable") or target not in scene.by_role("surface")
-                or "place_on" not in scene.profiles[robot["type"]]["skills"]):
+                or place_tool not in scene.profiles[robot["type"]]["skills"]):
             raise ValueError(f"{key} 的放置目标或机器人技能不匹配 ({obj} → {target})")
         if obj in previous:
             if previous[obj].id not in ancestors[key]:
@@ -39,6 +45,16 @@ def validate_placements(scene, plan, snapshot):
             reachable = workspace["reachable_surfaces"]
             if target not in reachable or (source and set(source).isdisjoint(reachable)):
                 raise ValueError(f"{key} 的取放表面超出 {node.robot_id} 工作空间 ({source} → {target})")
+        for surface in slots.keys() & {*source, target}:
+            prior = last_access.get(surface)
+            if prior and prior not in ancestors[key]:
+                raise ValueError(f"{key} 与 {prior} 使用同一单物品台面 {surface}，缺少先后依赖")
+            slots[surface].discard(obj)
+            last_access[surface] = key
+        if target in slots:
+            if slots[target]:
+                raise ValueError(f"{key} 需要先清空 {target}，仍有 {sorted(slots[target])}")
+            slots[target].add(obj)
         previous[obj] = node
 
 
@@ -54,7 +70,7 @@ class PlacementCheck:
         self.samples = []
 
     def observe(self, event):
-        if event.get("tool") != "place_on":
+        if event.get("tool") not in ("place_on", "place_container"):
             return
         if event["event"] == "tool_call":
             self.attempt = event
@@ -77,8 +93,8 @@ class PlacementCheck:
                       require_retracted="retract" in self.scene.profiles[self.robot["type"]]["skills"])
         reason = None
         try:
-            if not self.action or self.attempt["arguments"] != self.goal:
-                raise ValueError("没有与计划目标匹配的成功 place_on 动作")
+            if not self.action or not self.goal.items() <= self.attempt["arguments"].items():
+                raise ValueError("没有与计划目标匹配的成功 place_on 或 place_container 动作")
             async with asyncio.timeout(10):
                 await self._sample(snapshot, stop, limits)
         except TimeoutError:

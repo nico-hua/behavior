@@ -14,6 +14,7 @@ from robot_agent.worker import VLMWorker
 from central_planner.fleet import execute
 
 from .placement import PlacementCheck, validate_placements
+from .coordination import ReleaseCheck, validate_checkpoints
 from .store import now, write_json
 
 log = logging.getLogger(__name__)
@@ -72,9 +73,11 @@ class Runtime:
             (folder / "simulation").symlink_to(os.path.relpath(target, folder), target_is_directory=True)
 
         check = PlacementCheck(self.scene, task)
+        release = ReleaseCheck(self.scene, task)
 
         def emit(event):
             check.observe(event)
+            release.observe(event)
             self.store.emit(uid, dict(event, node_id=task["node_id"]), tid, rid)
 
         loop = asyncio.get_running_loop()
@@ -93,7 +96,8 @@ class Runtime:
                     return dict(task_id=tid, status="unknown", success=False, summary="",
                                 failure_reason="Agent did not confirm stop")
             await asyncio.wait({future}, timeout=.1)
-        return await check.verify(future.result(), self.snapshot, stop, emit)
+        report = await check.verify(future.result(), self.snapshot, stop, emit)
+        return await release.verify(report, self.snapshot, emit)
 
     async def _process(self, run, cancel):
         uid = run["id"]
@@ -139,6 +143,7 @@ class Runtime:
                 finish_request(None)
             plan.validate_for(set(self.workers))
             validate_placements(self.scene, plan, snapshot)
+            validate_checkpoints(self.scene, plan)
             run["plan"] = plan.model_dump(exclude_none=True)
             record("dag", run["plan"])
             record("validation", {"ok": True})

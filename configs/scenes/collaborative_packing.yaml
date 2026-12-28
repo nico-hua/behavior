@@ -1,0 +1,247 @@
+version: 1
+scene:
+  id: collaborative_packing
+  description: >
+    多机器人协同装箱。使用 checkpoints 中固定名称的 7 个节点，三件备料只放到各自工位。
+    stage_water 由 franka_1 将高架水瓶放到 water_pad 并撤臂。
+    与之并行，stretch_1 先 stage_cookie 把饼干盒送到 food_pad，再 stage_can 把易拉罐送到 drink_pad 并导航退回 can_table。
+    两台供料机器人均退离后，r1_1 依次 pack_water、pack_cookie、pack_can，各节点只用 pick 和 place_in
+    装入对应的一件物品，不写 placement。最后 ship 用双臂将 blue_tote 从 packing_table 搬到 shipping_table，
+    整箱搬运写 placement，目标物是 blue_tote。禁止未装满就搬箱。
+  simulation:
+    type: InteractiveTraversableScene
+    scene_model: Rs_int
+    load_object_categories: [floors]
+    include_robots: false
+    trav_map_resolution: 0.05
+    waypoint_resolution: 0.3
+    trav_map_with_objects: false
+    default_erosion_radius: 0.34
+environment:
+  action_frequency: 30
+  physics_frequency: 120
+  automatic_reset: false
+render: {viewer_width: 960, viewer_height: 720}
+objects:
+- id: arm_stand
+  name: 机械臂固定支架
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.21, 0.21, 0.755]
+    rgba: [0.16, 0.21, 0.28, 1]
+    position: [-0.26, -0.86, 0.3775]
+- id: shelf_back
+  name: 高架背板
+  roles: [obstacle]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.055, 0.40, 1.465]
+    rgba: [0.28, 0.17, 0.09, 1]
+    position: [0.41, -1.10, 0.7325]
+- id: high_shelf
+  name: 高架
+  description: 高 1.50 米，只有固定臂能够从侧面抓取架上物体。
+  roles: [surface]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.34, 0.40, 0.035]
+    rgba: [0.72, 0.39, 0.12, 1]
+    position: [0.27, -1.10, 1.4825]
+- id: water_bottle
+  name: 水瓶
+  max_tilt_deg: 12.0
+  description: 可从瓶身两侧夹持的红色水瓶，瓶盖为白色。
+  roles: [graspable]
+  initial_relations: {'on': high_shelf}
+  simulation:
+    type: DatasetObject
+    category: bottle_of_water
+    model: atvnqy
+    position: [0.24, -1.10, 1.585]
+- id: water_pad
+  name: 水瓶备料位
+  roles: [surface, single_slot]
+  placement_radius_m: 0.045
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.22, 0.36, 0.51]
+    rgba: [0.15, 0.5, 0.65, 1]
+    position: [0.24, -0.62, 0.255]
+- id: food_pad
+  name: 食品备料位
+  roles: [surface, single_slot, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  placement_radius_m: 0.045
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.22, 0.36, 0.51]
+    rgba: [0.75, 0.47, 0.1, 1]
+    position: [0.47, -0.62, 0.255]
+- id: drink_pad
+  name: 饮料备料位
+  roles: [surface, single_slot, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  placement_radius_m: 0.045
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.29, 0.36, 0.51]
+    rgba: [0.68, 0.3, 0.18, 1]
+    position: [0.79, -0.62, 0.255]
+- id: cookie_table
+  name: 饼干工作台
+  roles: [surface, single_slot, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.29, 0.36, 0.51]
+    rgba: [0.44, 0.32, 0.23, 1]
+    position: [1.10, -0.62, 0.255]
+- id: can_table
+  name: 易拉罐工作台及等待位
+  roles: [surface, single_slot, navigation_station]
+  approach: {offset_xy: [0, 0.62], yaw_deg: 0}
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.29, 0.36, 0.51]
+    rgba: [0.44, 0.32, 0.23, 1]
+    position: [1.42, -0.62, 0.255]
+- id: packing_table
+  name: 装箱台
+  roles: [surface, single_slot]
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.62, 0.36, 0.51]
+    rgba: [0.4, 0.4, 0.46, 1]
+    position: [-0.71, -0.62, 0.255]
+- id: shipping_table
+  name: 绿色出货台
+  roles: [surface, single_slot]
+  placement_radius_m: 0.045
+  simulation:
+    type: PrimitiveObject
+    primitive_type: Cube
+    size: 1
+    fixed_base: true
+    scale: [0.64, 0.36, 0.51]
+    rgba: [0.1, 0.58, 0.21, 1]
+    position: [-1.37, -0.62, 0.255]
+- id: cookie_box
+  name: 饼干盒
+  roles: [graspable]
+  initial_relations: {'on': cookie_table}
+  simulation:
+    type: DatasetObject
+    category: box_of_cookies
+    model: fsdjun
+    bounding_box: [0.064, 0.087, 0.096]
+    position: [1.10, -0.62, 0.565]
+- id: can
+  name: 易拉罐
+  roles: [graspable]
+  initial_relations: {'on': can_table}
+  simulation:
+    type: DatasetObject
+    category: can_of_soda
+    model: itolcg
+    position: [1.42, -0.62, 0.588]
+- id: blue_tote
+  name: 蓝色周转箱
+  description: 开口箱，两侧同时夹持，用于运送三件商品。
+  roles: [graspable, container]
+  initial_relations: {'on': packing_table}
+  max_tilt_deg: 8.0
+  simulation:
+    type: USDObject
+    usd_path: r1_vlm_agent/assets/blue_tote.usda
+    category: storage_box
+    abilities: {}
+    position: [-0.71, -0.62, 0.596]
+robots:
+- id: franka_1
+  type: franka
+  description: 在支架上固定，只负责高架水瓶的备料。
+  position: [-0.26, -0.86, 0.76]
+  workspace:
+    reachable_surfaces: [high_shelf, water_pad]
+- id: stretch_1
+  type: stretch
+  description: 在右侧供料，完成两次放置后退回 can_table 让出走廊。
+  position: [1.26, 0, 0.02]
+  workspace:
+    reachable_surfaces: [cookie_table, can_table, food_pad, drink_pad]
+- id: r1_1
+  type: r1
+  description: 在通道左侧待命，负责将备料位的三件商品逐件入箱、双臂搬箱。
+  position: [-1.37, 0.04, 0.005]
+  orientation: [0, 0, -0.70710678, 0.70710678]
+  workspace:
+    reachable_surfaces: [water_pad, food_pad, drink_pad, packing_table, shipping_table]
+stream:
+  camera_eye: [-0.10, 2.25, 2.23]
+  camera_target: [-0.10, -0.55, 0.80]
+  focal_length_mm: 12
+checkpoints:
+  stage_water:
+    robot: franka_1
+    placement: {object: water_bottle, target: water_pad}
+    actions: [pick, place_on]
+    state: {retracted: true}
+  stage_cookie:
+    robot: stretch_1
+    placement: {object: cookie_box, target: food_pad}
+    actions: [pick, place_on]
+  stage_can:
+    robot: stretch_1
+    after: [stage_cookie]
+    placement: {object: can, target: drink_pad}
+    actions: [pick, place_on, navigate]
+    finish_at: can_table
+  pack_water:
+    robot: r1_1
+    after: [stage_water, stage_can]
+    actions: [pick, place_in]
+    inside: {water_bottle: blue_tote}
+  pack_cookie:
+    robot: r1_1
+    after: [pack_water]
+    actions: [pick, place_in]
+    inside: {water_bottle: blue_tote, cookie_box: blue_tote}
+  pack_can:
+    robot: r1_1
+    after: [pack_cookie]
+    actions: [pick, place_in]
+    inside: {water_bottle: blue_tote, cookie_box: blue_tote, can: blue_tote}
+  ship:
+    robot: r1_1
+    after: [pack_can]
+    placement: {object: blue_tote, target: shipping_table}
+    actions: [grasp_container_bimanual, lift_container, carry_container, place_container]
+    inside: {water_bottle: blue_tote, cookie_box: blue_tote, can: blue_tote}

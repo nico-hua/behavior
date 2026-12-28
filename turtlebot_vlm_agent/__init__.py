@@ -1,0 +1,1 @@
+"""TurtleBot visual inspection plugin."""

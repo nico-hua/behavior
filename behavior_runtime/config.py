@@ -19,7 +19,7 @@ DEFAULT_SCENE = ROOT / "configs/scenes/rs_int.yaml"
 TYPES = ROOT / "configs/robot_types"
 Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")]
 Vec3 = Annotated[list[float], Field(min_length=3, max_length=3)]
-Role = Literal["graspable", "surface", "container", "navigation_station", "obstacle", "observable"]
+Role = Literal["graspable", "surface", "container", "navigation_station", "obstacle", "observable", "single_slot"]
 
 
 class _Loader(yaml.SafeLoader):
@@ -52,6 +52,17 @@ class Room(Strict):
     id: Id
     description: str = ""
     simulation: dict
+
+
+class Checkpoint(Strict):
+    """Conditions for releasing a shared work area to the next robot."""
+    robot: Id
+    after: list[Id] = Field(default_factory=list)
+    placement: dict[Literal["object", "target"], Id] | None = None
+    finish_at: Id | None = None
+    actions: list[Id] = Field(default_factory=list)
+    state: dict[Id, bool | str] = Field(default_factory=dict)
+    inside: dict[Id, Id] = Field(default_factory=dict)
 
 
 class Approach(Strict):
@@ -105,6 +116,7 @@ class Layout(Strict):
     objects: list[Object]
     robots: list[Robot] = Field(min_length=1)
     stream: Stream = Field(default_factory=Stream)
+    checkpoints: dict[Id, Checkpoint] | None = None
 
     @model_validator(mode="after")
     def check_layout(self):
@@ -127,6 +139,8 @@ class Layout(Strict):
         for obj in self.objects:
             if "name" in obj.simulation or "type" not in obj.simulation:
                 raise ValueError(f"{obj.id} needs a simulation type and inherits its name from id")
+            if "single_slot" in obj.roles and "surface" not in obj.roles:
+                raise ValueError(f"{obj.id} must be a surface to use single_slot")
             if "navigation_station" in obj.roles and not obj.approach:
                 raise ValueError(f"{obj.id} needs an approach offset")
             for rel, target in obj.initial_relations.items():
@@ -167,6 +181,10 @@ class SceneCatalog:
         self.objects = {o["id"]: o for o in self.layout["objects"]}
         self.robots = {r["id"]: r for r in self.layout["robots"]}
         self.profiles = profiles
+        self.checkpoints = layout.checkpoints or {}
+        if self.checkpoints:
+            from .coordination import check_config
+            check_config(self)
         resolved = json.dumps(self.resolved(), ensure_ascii=False, sort_keys=True, allow_nan=False)
         self.digest = hashlib.sha256(resolved.encode()).hexdigest()
 
@@ -181,6 +199,9 @@ class SceneCatalog:
         result["env"] = self.layout["environment"]
         result["scene"] = self.layout["scene"]["simulation"]
         result["objects"] = [dict(obj["simulation"], name=k) for k, obj in self.objects.items()]
+        for spec in result["objects"]:
+            if "usd_path" in spec and not Path(spec["usd_path"]).is_absolute():
+                spec["usd_path"] = str((ROOT / spec["usd_path"]).resolve())
         result["robots"] = [
             dict(self.profiles[r["type"]]["simulation"], name=k,
                  position=r["position"], orientation=r["orientation"])
@@ -205,7 +226,8 @@ class SceneCatalog:
             types[kind] = {"description": profile["description"], "limitations": profile["limitations"],
                            "skills": {k: v for k, v in profile["skills"].items() if k in active}}
         return {
-            "scene": {"id": self.id, "description": self.description, "objects": objects},
+            "scene": {"id": self.id, "description": self.description, "objects": objects,
+                      **({"checkpoints": self.layout["checkpoints"]} if self.checkpoints else {})},
             "robots": [{**{k: r[k] for k in ("id", "type", "description", "workspace") if k in r},
                         "state": snapshot["robots"][uid]}
                        for uid, r in self.robots.items()],

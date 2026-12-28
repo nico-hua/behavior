@@ -23,6 +23,14 @@ def world_objects(scene, objects, adapters):
     """Only objects from the catalog are exposed. Relationships are current OG states."""
     from omnigibson.object_states import Inside, OnTop, Touching
 
+    def contains(item, container):
+        for adapter in adapters.values():
+            if hasattr(adapter, "contains"):
+                result = adapter.contains(item, container)
+                if result is not None:
+                    return bool(result)
+        return item.states[Inside].get_value(container)
+
     rows = []
     surfaces, containers = scene.by_role("surface"), scene.by_role("container")
     for name, spec in scene.objects.items():
@@ -30,6 +38,8 @@ def world_objects(scene, objects, adapters):
         row = {**_pose(obj), "roles": spec["roles"], "name": spec["name"],
                "category": spec["simulation"].get("category", obj.category),
                "on": [], "inside": [], "held_by": None}
+        if "observable" in spec["roles"] and getattr(obj, "n_joints", 0):
+            row["joint_positions"] = _vector(obj.get_joint_positions())
         if "graspable" in spec["roles"] or spec["initial_relations"]:
             row.update(aabb_center_m=_vector(obj.aabb_center),
                        linear_velocity_m_s=_vector(obj.get_linear_velocity()),
@@ -37,7 +47,7 @@ def world_objects(scene, objects, adapters):
             for state in (Touching, OnTop, Inside):
                 obj.states[state].clear_cache()
             row["on"] = [k for k in surfaces if name != k and obj.states[OnTop].get_value(objects[k])]
-            row["inside"] = [k for k in containers if name != k and obj.states[Inside].get_value(objects[k])]
+            row["inside"] = [k for k in containers if name != k and contains(obj, objects[k])]
             row["held_by"] = next((rid for rid, a in adapters.items() if a.holding(obj)), None)
         rows.append(row)
     return rows
