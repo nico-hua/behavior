@@ -7,7 +7,7 @@ from behavior_runtime import ROOT
 from behavior_runtime.config import load_scene
 from behavior_runtime.coordination import ReleaseCheck, validate_checkpoints
 from behavior_runtime.placement import validate_placements
-from central_planner.fleet import Plan
+from central_planner.models import Plan
 from robot_agents.fetch_vlm_agent.robot.motion import door_state, forward, segment
 from robot_agent.skills import function_tools
 

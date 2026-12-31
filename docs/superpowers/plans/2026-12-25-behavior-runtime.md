@@ -9,7 +9,7 @@
 ## 可独立验收的改动
 
 - [x] 在 tests/test_scene.py 验证单机配置与原配置等效、双机角色和错误引用。运行 python -m unittest tests.test_scene 确认新增场景加载前失败。用 behavior_runtime/config.py 的 load_scene(path) 校验 configs/scenes 和 configs/robot_types 并输出 og_config()，以相同命令验证。
-- [x] 在 tests/test_planning.py 检查简化图、并发、失败联停和同机等待。先确认新接口缺失，再实现 central_planner/fleet.py 的 Planner.generate 和 execute，复跑验证。
+- [x] 在 tests/test_planning.py 检查简化图、并发、失败联停和同机等待。先确认新接口缺失，再实现 central_planner/planner.py 的 Planner.generate 和 central_planner/scheduler.py 的 execute，复跑验证。
 - [x] 在 tests/test_stretch_worker.py 先检查上报、错报和取消。实现 behavior_runtime/worker.py 的 StretchWorker.run 及动态技能解析，复跑验证。
 - [x] 用无 GPU 的假控制器测联合步进、按机器人隔离与停止，再实现 behavior_runtime/simulation.py 及 robot_agents/stretch_vlm_agent/robot 控制改造。用单机与双机分别验证物理动作、WebRTC、重置。
 - [x] 在 tests/test_runtime.py 先测试健康、提交、查询、取消、重启和异常。实现 behavior_runtime 的存储、控制生命周期、API 和 CLI，验证控制进程与仿真的配置摘要和会话一致。默认 API 为 127.0.0.1 端口 18080。

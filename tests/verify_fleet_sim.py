@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 
 from behavior_runtime.api import create_app
 from behavior_runtime.config import load_scene
-from central_planner.fleet import Planner
+from central_planner.planner import Planner
 from robot_agent.config import AgentConfig
 
 

@@ -22,7 +22,7 @@ from .api import create_app
 from .config import DEFAULT_SCENE, load_scene
 from .sim.streaming_config import stream_address
 from robot_agent.config import AgentConfig, DEFAULT_ENV_FILE, read_env
-from central_planner.fleet import Planner
+from central_planner.planner import Planner
 from model_options import ModelOptions
 
 

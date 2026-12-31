@@ -11,7 +11,7 @@ import time
 from model_options import model_result
 from robot_agent.archive import MessageArchive
 from robot_agent.worker import VLMWorker
-from central_planner.fleet import execute
+from central_planner.scheduler import execute
 
 from .placement import PlacementCheck, validate_placements
 from .coordination import ReleaseCheck, validate_checkpoints

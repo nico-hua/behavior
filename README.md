@@ -167,7 +167,7 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 
 ## 调度和追溯
 
-[规划器](central_planner/fleet.py) 按场景描述、当前实体状态、型号技能和用户任务生成一次 DAG。节点有四个基础字段。放到台面的搬运节点还可声明 `placement`，指定物品 `object` 和目标表面 `target`，供中心核对实际落点。示例中两个节点并行，第三个节点等两份结果都成功才会运行。
+[中心规划器](central_planner/planner.py) 每次规划时读取 [系统提示词](central_planner/prompts/system.md)，结合场景描述、当前实体状态、型号技能和用户任务生成 DAG。节点有四个基础字段。放到台面的搬运节点还可声明 `placement`，指定物品 `object` 和目标表面 `target`，供中心核对实际落点。示例中两个节点并行，第三个节点等两份结果都成功才会运行。
 
 ```json
 {
@@ -179,7 +179,7 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 }
 ```
 
-[拓扑调度器](central_planner/fleet_scheduler.py) 校验节点、机器人和依赖关系。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](robot_agent/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
+[任务图模型](central_planner/models.py) 校验节点、机器人和依赖关系。[拓扑调度器](central_planner/scheduler.py) 在直接前置节点全部成功后下发任务。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](robot_agent/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
 
 通过 `GET /tasks/{id}` 查看[模型用量](docs/api.md#model-usage)。`model_usage.total` 包含中心规划和机器人执行，`planner` 和 `agent` 分别统计两者，`robots` 按机器人分组。点击控制台里的任务图节点可核对该节点的模型调用步数和 Token 消耗。每一步对应一次模型请求，包括生成最终上报的请求。
 

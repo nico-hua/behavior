@@ -18,7 +18,7 @@ from behavior_runtime import ROOT
 from behavior_runtime.config import Layout, SceneCatalog, load_scene
 from behavior_runtime.coordination import ReleaseCheck, validate_checkpoints
 from behavior_runtime.placement import validate_placements
-from central_planner.fleet import Plan
+from central_planner.models import Plan
 from tests.verify_handoff import poll, read, recording, records, require
 
 

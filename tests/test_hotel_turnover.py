@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 from behavior_runtime import ROOT
 from behavior_runtime.config import load_scene
 from behavior_runtime.placement import PlacementCheck, validate_placements
-from central_planner.fleet import Plan, execute
+from central_planner.models import Plan
+from central_planner.scheduler import execute
 
 
 class HotelTurnoverTests(unittest.IsolatedAsyncioTestCase):

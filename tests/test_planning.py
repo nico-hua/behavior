@@ -1,11 +1,14 @@
 """Contract tests for a fleet plan with model-selected robot instances."""
 import asyncio
 import json
+from pathlib import Path
 import unittest
 
 import httpx
 
-from central_planner.fleet import Plan, Planner, execute
+from central_planner.models import Plan
+from central_planner.planner import Planner
+from central_planner.scheduler import execute
 
 
 def node(key, robot="r1", *parents):
@@ -64,6 +67,8 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["response_format"], {"type": "json_object"})
         system, user = payload["messages"]
         self.assertEqual(system["role"], "system")
+        prompt = Path(__file__).resolve().parents[1] / "central_planner/prompts/system.md"
+        self.assertEqual(system["content"], prompt.read_text(encoding="utf-8"))
         self.assertIn("robot_id", system["content"])
         self.assertEqual(json.loads(user["content"]), self.context | {"instruction": "观察实验室"})
         self.assertEqual(self.records[0], ("prompt", payload))

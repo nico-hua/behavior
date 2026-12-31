@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock
 from behavior_runtime.placement import PlacementCheck, validate_placements
 from behavior_runtime.runtime import Runtime
 from behavior_runtime.store import Store
-from central_planner.fleet import Plan, execute
+from central_planner.models import Plan
+from central_planner.scheduler import execute
 
 
 def delivery(key, actor, station, *parents):

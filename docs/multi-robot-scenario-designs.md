@@ -13,7 +13,7 @@
 | [07 智能仓储物流](#warehouse-transport) | Franka + Freight + Stretch | 如何在移动平台上装载、运输、卸货 | 较高 |
 | [08 多机器人协同装箱](#collaborative-packing) | Franka + Stretch + R1 | 如何集齐订单并双臂搬运整箱 | 高 |
 
-**阅读任务图**　箭头表示前置任务。一个搬运节点包含接近、观察、抓取、运输、放置和撤离。每台机器人一次只执行一个节点。03、04 提供[任务图](../central_planner/fleet.py)的 JSON 示例，05–08 用流程图说明预期行为。
+**阅读任务图**　箭头表示前置任务。一个搬运节点包含接近、观察、抓取、运输、放置和撤离。每台机器人一次只执行一个节点。03、04 提供[任务图](../central_planner/models.py)的 JSON 示例，05–08 用流程图说明预期行为。
 
 <a id="hotel-turnover"></a>
 
@@ -246,7 +246,7 @@ flowchart TD
 ### 验证边界
 
 - **静态检查**　按[场景手册](scenes.md#edit)运行 `behavior_runtime check` 检查布局和技能。底盘路径、碰撞、抓取净空和落点仍需在仿真中验证。
-- **规划与执行**　先通过[中心 API](api.md#tasks)提交 `plan_only: true`，对照各节检查实例分配和关键依赖。实际执行时，[当前调度器](../central_planner/fleet_scheduler.py)在节点失败后停止派发，尝试取消并行任务，不会自动重规划。为便于复盘，记录已经改变的物理状态。
+- **规划与执行**　先通过[中心 API](api.md#tasks)提交 `plan_only: true`，对照各节检查实例分配和关键依赖。实际执行时，[当前调度器](../central_planner/scheduler.py)在节点失败后停止派发，尝试取消并行任务，不会自动重规划。为便于复盘，记录已经改变的物理状态。
 - **物理复核**　从 `records/runs/<run_id>/planning/dag.json` 读取计划，从 `result.json` 和任务事件核对节点时间、上报和 `placement_check`，从 `records/sessions/<session>/tasks/<task_id>/trajectory.jsonl` 核对运动。对比相同初始布局下的并行与串行总耗时，并分别记录物理成功率、错误放行次数和制动次数。
 
 04–08 可用[协作验收脚本](../tests/verify_cooperation.py)复核任务。每轮恢复初始状态后再做下一次实验，以便比较结果。
