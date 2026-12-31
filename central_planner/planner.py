@@ -3,6 +3,7 @@ from collections.abc import Callable
 import json
 import math
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -14,8 +15,42 @@ from .models import Plan
 SYSTEM_PROMPT = Path(__file__).with_name("prompts") / "system.md"
 
 
+def object_reference_warnings(plan: Plan, objects) -> list[str]:
+    """Report literal references for the archive without changing or rejecting a plan."""
+    by_name = {}
+    known = set()
+    for obj in objects:
+        known.add(obj["id"])
+        if obj.get("name"):
+            by_name.setdefault(obj["name"], set()).add(obj["id"])
+    if not by_name:
+        return []
+    warnings = []
+
+    # Prefer the longest matching name when two scene labels share a prefix.
+    names = "|".join(re.escape(name) for name in sorted(by_name, key=len, reverse=True))
+    reference = r"[(（]\s*(?P<id>[a-zA-Z_0-9][a-zA-Z_0-9.-]*)\s*[)）]"
+    # Consume a parenthesized ID as a unit, including for English object labels.
+    tokens = re.compile(rf"{reference}|(?P<name>{names})|(?P<word>[A-Za-z_0-9][A-Za-z_0-9.-]*)")
+    for node in plan.tasks:
+        text = node.description
+        for token in tokens.finditer(text):
+            if token["id"] is not None and token["id"] not in known:
+                warnings.append(f"{node.id} 引用未知物体 ID {token['id']}")
+            if token["word"] and token["word"].rstrip(".") in known:
+                warnings.append(f"{node.id} 中的物体 ID {token['word']} 缺少名称标注")
+            if name := token["name"]:
+                ref = tokens.match(text, token.end())
+                actual = ref["id"] if ref else None
+                if actual is None:
+                    warnings.append(f"{node.id} 中的「{name}」未标注物体 ID")
+                elif actual in known and actual not in by_name[name]:
+                    warnings.append(f"{node.id} 中的「{name}」与物体 ID {actual} 不匹配")
+    return list(dict.fromkeys(warnings))
+
+
 class Planner:
-    """One OpenAI-compatible chat request per instruction."""
+    """One OpenAI-compatible chat request per proposal."""
 
     def __init__(self, base_url: str, model: str, api_key: str, timeout: float = 90,
                  json_mode: bool = False, *, options: ModelOptions = ModelOptions(),

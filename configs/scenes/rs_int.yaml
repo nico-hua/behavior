@@ -85,6 +85,9 @@ objects:
 robots:
 - id: robot_1
   type: stretch
-  description: Stretch 移动操作机器人
   position: [-0.85, 0, 0.02]
   orientation: [0, 0, 0, 1]
+stream:
+  camera_eye: [-0.38, 1.0, 2.23]
+  camera_target: [-0.07, -0.35, 0.56]
+  focal_length_mm: 12.75

@@ -65,7 +65,6 @@ def models(robots):
         if payload["model"] == "planner":
             check([r["id"] for r in request["robots"]] == robots, "Planner robot list mismatch")
             return completion(json.dumps({"tasks": cases[request["instruction"]]}))
-
         tools = {t["function"]["name"]: t["function"] for t in payload["tools"]}
         tid, = tools[REPORT]["parameters"]["properties"]["task_id"]["enum"]
         if request["description"] == FAIL:

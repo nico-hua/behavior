@@ -59,6 +59,13 @@ def validate_skills(skills: dict, controller: str) -> None:
 def _schema(scene, spec, robot_id):
     """Resolve scene roles at runtime. A missing required role disables the skill."""
     workspace = scene.robots[robot_id].get("workspace") if robot_id is not None else None
+    bound = {}
+    if workspace and workspace.get("bindings"):
+        profile = scene.profiles[scene.robots[robot_id]["type"]]
+        plugin = load_plugin(profile["implementation"]["controller"])
+        for key, role in plugin.binding_roles.items():
+            value = workspace["bindings"][key]
+            bound.setdefault(role.removesuffix("[]"), set()).update(value if isinstance(value, list) else [value])
     properties, required = {}, []
     for name, param in spec["parameters"].items():
         if param["required"]:
@@ -66,7 +73,9 @@ def _schema(scene, spec, robot_id):
         field = {"description": param["description"]}
         if param["type"] == "object_ref":
             ids = scene.by_role(param["role"])
-            if workspace and param["role"] in ("surface", "navigation_station"):
+            if param["role"] in {"navigation_station", "container"} and param["role"] in bound:
+                ids = [uid for uid in ids if uid in bound[param["role"]]]
+            elif workspace and param["role"] in ("surface", "navigation_station"):
                 # Stations that are not surfaces (e.g. bins) remain available.
                 ids = [uid for uid in ids if "surface" not in scene.objects[uid]["roles"]
                        or uid in workspace["reachable_surfaces"]]

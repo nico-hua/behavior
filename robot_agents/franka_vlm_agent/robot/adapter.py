@@ -210,8 +210,7 @@ class FrankaAdapter:
             obj.states[state].clear_cache()
         if not obj.states[OnTop].get_value(self.resolve(destination)):
             raise RuntimeError(f"{name} not supported by {destination} after release")
-        yield from self.retract()
-        return {**self.status(), "placed_on": destination, "controller_result": "placed_and_retracted"}
+        return {**self.status(), "placed_on": destination, "controller_result": "placed"}
 
     def release(self):
         self.phase = "release"

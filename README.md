@@ -1,12 +1,16 @@
 # Behavior 多机器人规划与仿真
 
-在浏览器使用[任务控制台](docs/web-console.md)下发指令、跟踪任务图、查看机器人动作和仿真画面。查找场景、物体和机器人，或在 Linux 服务器上启动、停止及切换场景，请看[仿真场景手册](docs/scenes.md)。命令行调用请看 [API 手册](docs/api.md)。
-
 从仓库根目录启动。一个控制进程提供 FastAPI、中心规划器和每台机器人的 VLM Agent。单独的仿真进程加载一个 OmniGibson 场景，在 Kit 主线程把所有机器人的动作合并为一次 `env.step`，并提供原生 WebRTC 画面。规划器与 Agent 直接在同一进程下发任务和接收上报。只有仿真接口使用本机 HTTP。
 
-## 高架水瓶接力
+## 文档导航
 
-[高架交接场景](configs/scenes/high_shelf_transfer.yaml) 中，Franka 从 1.50 m 高架上取下水瓶，放在蓝色交接桌中央并撤回。中心确认水瓶已放稳后，Stretch 接手并送往绿色目标桌。详见[启动、验收和回放](docs/high-shelf-transfer.md)及[接口手册](docs/api.md)。
+| 想做什么 | 文档 |
+| --- | --- |
+| 选择场景、配置初始视角、切换机器人和物体 | [仿真场景手册](docs/scenes.md) · [高架取瓶示例](docs/scenes.md#handoff) |
+| 从浏览器提交任务或观看仿真 | [任务控制台和 WebRTC](docs/web-console.md) |
+| 用 Bash 查询状态、下发任务或查看归档 | [接口与 curl 示例](docs/api.md) |
+| 理解任务图、调度和结果上报 | [中心规划器](central_planner/README.md) · [机器人 Agent](docs/robot-agent.md) |
+| 增加机器人型号、技能和仿真适配器 | [新型号接入教程](docs/add-robot-vlm-agent.md) |
 
 ## 模型配置
 
@@ -154,32 +158,24 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
   -d '{"camera_eye":[0.26,0.83,2.05],"camera_target":[0.26,-0.26,0.42],"focal_length_mm":7.4}'
 ```
 
-一个场景同时接受一条用户指令，图内允许并发。忙碌时返回 409，模型缺失或场景摘要不符时返回 503。初始状态为 `planning`，执行中为 `running`，取消中为 `cancelling`。终态包括 `planned`（仅规划）、`succeeded`、`failed`、`cancelled` 和 `interrupted`。若有动作结果未确认，节点为 `unknown`，`/health` 中 `requires_reset` 为真。确认现场安全后重置或重启场景，不会自动重放动作。
+一个场景同时接受一条用户指令，图内允许并发。忙碌时返回 409，模型缺失或场景摘要不符时返回 503。初始状态为 `planning`，执行中为 `running`，取消中为 `cancelling`。终态包括 `planned`（仅规划）、`succeeded`、`failed`、`unconfirmed`（目标证据不足）、`cancelled` 和 `interrupted`。若有动作结果未确认，节点为 `unknown`，`/health` 中 `requires_reset` 为真。确认现场安全后重置或重启场景，不会自动重放动作。
 
 ## 配置和扩展
 
 1. 从 `configs/scenes/` 复制场景 YAML。修改 `scene.simulation.scene_model` 等 OmniGibson 参数，以及 `environment`、`render`、`task`。新场景需要可用的模型资产、可通行地图、物体空间和合适的 `stream` 观察视角。
 2. `objects` 的每项定义唯一 `id`、显示名、`roles` 和 `simulation` 参数。位置按米给出。可抓物用 `graspable`，台面用 `surface`，容器用 `container`。导航工位要加 `navigation_station` 和 `approach`，其中 `offset_xy` 为相对物体中心的世界坐标偏移，`yaw_deg` 为抵达朝向。其他角色有 `obstacle`、`observable`。
 3. 物体实际摆位取自 `simulation.position`。`initial_relations` 的 `on`、`inside` 用于启动和重置校验，需与摆位相符。每次规划重新读取当前的支撑、包含、夹持关系。
-4. `robots` 按实例声明 `id`、`type`、分工说明、`position` 和单位四元数 `orientation`（xyzw）。增加同型号机器人只需新增实例并选择不碰撞的出生位置。双机样例让两台 Stretch 分别负责蓝桌和棕桌。
+4. `robots` 按实例声明 `id`、`type`、`position` 和单位四元数 `orientation`（xyzw）。增加同型号机器人只需新增实例并选择不碰撞的出生位置。分工由中心模型按用户指令决定。
 5. `configs/robot_types/<type>/robot.yaml` 指定控制器、Agent 实现、相机挂点和仿真参数。[型号技能文件](configs/robot_types/stretch/skills.yaml) 定义技能说明、参数、限制与目标角色。缺少所需角色的技能不会暴露给模型。修改场景或型号后重启。
 6. 各型号的实现集中在 [robot_agents/](robot_agents/)，包括 Fetch、[Franka Panda](configs/robot_types/franka/skills.yaml)、Freight、R1、Stretch 和 TurtleBot。公共逻辑位于 [robot_agent/](robot_agent/)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号通过 [RobotPlugin](robot_agent/plugin.py) 关联提示词、技能和仿真适配器，参见[机器人 Agent 架构](docs/robot-agent.md)和[新型号 VLM Agent 接入教程](docs/add-robot-vlm-agent.md)。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
 
 ## 调度和追溯
 
-[中心规划器](central_planner/planner.py) 每次规划时读取 [系统提示词](central_planner/prompts/system.md)，结合场景描述、当前实体状态、型号技能和用户任务生成 DAG。节点有四个基础字段。放到台面的搬运节点还可声明 `placement`，指定物品 `object` 和目标表面 `target`，供中心核对实际落点。示例中两个节点并行，第三个节点等两份结果都成功才会运行。
+每次任务独立规划，不加载历史任务。[中心规划器](central_planner/README.md) 将用户原文、可观测的场景事实、机器人实例与技能发给模型。任务目标、执行者和依赖由模型提出。场景 YAML 只描述环境和机器人，不接受预设任务图。模型可以产生错误计划，程序会归档原始提案和拒绝理由。
 
-```json
-{
-  "tasks": [
-    {"id":"left","robot_id":"robot_1","description":"查看蓝桌 blue_table","depends_on":[]},
-    {"id":"right","robot_id":"robot_2","description":"查看棕桌 brown_table","depends_on":[]},
-    {"id":"join","robot_id":"robot_1","description":"汇总观察结果","depends_on":["left","right"]}
-  ]
-}
-```
+[任务图](central_planner/models.py) 只包含 `tasks`。每个子任务提供 `id`、`robot_id`、`description`、`depends_on`。[提示词](central_planner/prompts/system.md) 要求模型每次提及物体时写成“名称（物体 ID）”，例如“水瓶（water_bottle）”。[规划器](central_planner/planner.py) 强制校验图结构和机器人 ID。物体标注问题只记录在 `plans[].warnings`，不阻止派单。[调度器](central_planner/scheduler.py) 按依赖与机器人空闲状态派发。[Agent](robot_agent/worker.py) 根据描述、直接前驱摘要、本机技能与观测自主执行，调用 `report_task_result` 上报结果及证据。具体工作区、占用和动作保护由仿真执行层负责。默认每个节点最多一次局部恢复，中心重规划为零次，可按[提交参数](docs/api.md)调整。
 
-[任务图模型](central_planner/models.py) 校验节点、机器人和依赖关系。[拓扑调度器](central_planner/scheduler.py) 在直接前置节点全部成功后下发任务。同一实例只运行一个节点，空闲的不同实例可以并发。每个节点分配独立的 `task_id`，下发时附带直接前置节点的摘要。每个 [VLM Agent](robot_agent/worker.py) 有独立上下文，按型号读取提示词和相机。任务完成必须调用 `report_task_result(task_id, success, summary, failure_reason)`，失败时原因必填。声明放置目标的节点还须通过[物理校验](behavior_runtime/placement.py)。任一节点失败即停止下发，尝试取消并行任务，其余未运行节点记为 `skipped`，不重新规划。
+用 `--seed` 设置仿真种子，巡检场景可用 `--variant` 选择标识牌颜色。控制器的 `succeeded` 表示所有子任务均已上报成功。需要核对实物位置时，查看[任务终态快照](docs/scenes.md#snapshot)。
 
 通过 `GET /tasks/{id}` 查看[模型用量](docs/api.md#model-usage)。`model_usage.total` 包含中心规划和机器人执行，`planner` 和 `agent` 分别统计两者，`robots` 按机器人分组。点击控制台里的任务图节点可核对该节点的模型调用步数和 Token 消耗。每一步对应一次模型请求，包括生成最终上报的请求。
 
@@ -189,12 +185,12 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `behavior.sqlite3`                    | 会话、任务、节点、动作和事件索引，重启后可查                                                                    |
 | `runs/<run_id>/`                      | 用户请求、场景快照、解析后的配置、事件和汇总结果 `result.json`                                                |
-| `runs/<run_id>/planning/`             | 规划提示词、脱敏的模型响应、校验结果及通过校验的 `dag.json`                                                   |
+| `runs/<run_id>/planning/`             | `attempt_NNN/` 中的输入、提案、校验及版本 `G0.json`、`G1.json` 等                                                   |
 | `runs/<run_id>/tasks/<task_id>/`      | 节点输入、报告、消息与观测图片，Linux 下 `simulation` 链接到相应仿真记录                                      |
 | `sessions/<session>/`                 | 初始状态、配置、控制台日志、全景最新帧及重置记录                                                                |
 | `sessions/<session>/tasks/<task_id>/` | `trajectory.jsonl` 按动作逐步保存底盘姿态、头部、机械臂和夹爪关节、控制指令，另存技能事件、物理检查及动作结果 |
 
-用 `run_id`、`node_id`、`task_id`、`robot_id`、`action_id` 关联记录。只有执行物理动作时才产生逐步轨迹。保留完整 `records` 目录以便归档查阅。模型密钥不应写入场景文件。记录含任务文本与图像，应限制访问和监控磁盘使用。
+`scene_snapshot.json`、`final_snapshot.json` 分别记录初态和执行终态。`provenance.json` 记录提交和源码摘要。用 `run_id`、`plan_version`、`node_id`、`task_id`、`robot_id`、`action_id` 关联记录。只有执行物理动作时才产生逐步轨迹。保留完整 `records` 目录以便归档查阅。模型密钥不应写入场景文件。记录含任务文本与图像，应限制访问和监控磁盘使用。
 
 ## 验证
 

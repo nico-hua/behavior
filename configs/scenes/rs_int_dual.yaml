@@ -1,7 +1,7 @@
 version: 1
 scene:
   id: rs_int_dual
-  description: 双机在各自工位操作，避免同时经过共享走廊。
+  description: 双机器人室内工作区，设有蓝桌、棕桌和垃圾桶
   simulation:
     type: InteractiveTraversableScene
     scene_model: Rs_int
@@ -85,12 +85,10 @@ objects:
 robots:
 - id: robot_1
   type: stretch
-  description: 从左侧出发，负责蓝桌区域
   position: [-0.85, 0, 0.02]
   orientation: [0, 0, 0, 1]
 - id: robot_2
   type: stretch
-  description: 从右侧出发，负责棕桌和垃圾桶区域
   position: [1.39, 0, 0.02]
   orientation: [0, 0, 0, 1]
 stream:

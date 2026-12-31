@@ -138,18 +138,30 @@ class FleetReset:
             if "orientation_xyzw" in obj and _rotation_error(
                     obj["orientation_xyzw"], ref["orientation_xyzw"]) > (.01 if fixed else .15):
                 bad.append(name + ".orientation")
-            for relation, target in spec["initial_relations"].items():
-                if target not in obj[relation]:
+            for relation in ("on", "inside"):
+                target = spec["initial_relations"].get(relation)
+                measured = set(obj.get(relation, []))
+                if target and target not in measured:
                     bad.append(f"{name}.{relation}.{target}")
+                elif measured != set(ref.get(relation, [])):
+                    bad.append(f"{name}.{relation}")
+            if obj.get("held_by") is not None:
+                bad.append(f"{name}.held_by")
+            if "joint_positions" in ref and math.dist(
+                    _numbers(obj["joint_positions"]), _numbers(ref["joint_positions"])) > .02:
+                bad.append(f"{name}.joints")
         return bad
 
-    def restore(self):
+    def restore(self, *, after_load=None):
         for rid, adapter in self.world.adapters.items():
             adapter.current_skill = adapter.current_skill_id = adapter.phase = None
+            adapter.step_count = 0
             adapter.restore_controls(_owned(self.targets[rid]))
             for arm in getattr(adapter.robot, "_ag_obj_constraints", {}):
                 adapter.robot.release_grasp_immediately(arm=arm)
         self.world.env.scene.load_state(state=_owned(self.saved), serialized=False)
+        if after_load:
+            after_load()
         checks = []
         for i in range(1, SETTLE_STEPS + 1):
             self.world.idle()

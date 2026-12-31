@@ -20,5 +20,5 @@ PLUGIN = RobotPlugin(
         "release": ToolSpec(),
         "retract": ToolSpec(),
     },
-    feedback_fields=("held_object", "gripper_open", "retracted", "placed_on", "controller_result"),
+    feedback_fields=("held_object", "gripper_open", "retracted", "placed_on"),
 )

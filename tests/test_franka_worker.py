@@ -102,7 +102,7 @@ class FrankaWorkerTests(unittest.TestCase):
         operations = [("look_at", {"target": "high_shelf"}), ("pick", {"target": GOAL["object"]}),
                       ("get_gripper_state", {}), ("place_on", GOAL), ("retract", {})]
         responses = [reply(call(name, name, **args)) for name, args in operations] + [reply(report())]
-        assignment = dict(task(ARM), description="从高架取水瓶，放到交接桌并撤臂。", placement=GOAL)
+        assignment = dict(task(ARM), description="将高架（high_shelf）上的水瓶（water_bottle）放到蓝桌（handoff_table）。")
         with TemporaryDirectory() as root, patch.object(RobotClient, "_request", autospec=True, side_effect=request), \
                 patch("robot_agent.loop.post_chat", side_effect=responses):
             archive = MessageArchive(Path(root) / "node", "secret")
@@ -112,7 +112,10 @@ class FrankaWorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual([r["skill"] for r in commands], [name for name, _ in operations])
         self.assertEqual(len(frames), len(operations) + 1)
-        self.assertEqual(json.loads(messages[1]["content"])["placement"], GOAL)
+        received = json.loads(messages[1]["content"])
+        self.assertEqual(received["description"], assignment["description"])
+        self.assertNotIn("context", received)
+        self.assertNotIn("placement", received)
         tool_result = next(m for m in messages if m.get("tool_call_id") == "get_gripper_state")
         self.assertEqual(json.loads(tool_result["content"])["feedback"], feedback)
         self.assertTrue(all("head" not in event for event in events if event["event"] == "observation"))

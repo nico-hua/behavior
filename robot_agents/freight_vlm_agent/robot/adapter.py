@@ -18,17 +18,19 @@ class FreightAdapter:
         self.step_count = 0
         self.base_cmd = (0., 0.)
         self.stations = {}
-        for name in ("dock_a", "dock_b"):
+        bindings = scene.robots[self.robot_id]["workspace"]["bindings"]
+        for name in bindings["stations"]:
             spec = scene.objects[name]
             xy = spec["simulation"]["position"][:2]
             self.stations[name] = tuple(a+b for a, b in zip(xy, spec["approach"]["offset_xy"]))
         self.objects = {k: env.scene.object_registry("name", k) for k in scene.by_role("graspable")}
         self.tilts = {k: scene.objects[k].get("max_tilt_deg", 12.) for k in self.objects}
         self.on_top, self.touching = OnTop, Touching
-        name = f"{self.robot_id}_tray"
+        name = bindings["tray"]
         self.tray = env.scene.object_registry("name", name)
         self.radius = scene.objects[name]["placement_radius_m"]
         base = scene.robots[self.robot_id]["position"]
+        self.home = tuple(base[:2])
         tray = scene.objects[name]["simulation"]["position"]
         self.mount = [a - b for a, b in zip(tray, base)]
         # Match the designed mount transform, not the pose of the free tray
@@ -41,6 +43,8 @@ class FreightAdapter:
             joint_frame_in_parent_frame_quat=identity,
             joint_frame_in_child_frame_pos=torch.zeros(3), joint_frame_in_child_frame_quat=identity,
             exclude_from_articulation=True)
+        # A fixed pedestal can be near a dock by design. Check its gripper
+        # against the tray instead of treating the pedestal as a mobile base.
         self.others = [other for other in env.robots if other.name != robot.name]
 
     def base_pose(self):
@@ -141,30 +145,40 @@ class FreightAdapter:
         goal = arguments.get("target")
         cargo = []
         if skill == "transport":
-            if state["dock"] != "dock_a" or goal != "dock_b" or len(state["cargo"]) != 1:
-                raise RuntimeError("Loaded transfer requires one item, A docked, destination B")
+            if not state["braked"] or len(state["cargo"]) != 1:
+                raise RuntimeError("Transport requires one supported item and a stationary base")
             cargo = state["cargo"]
-        elif skill == "return_home":
-            goal = "dock_a"
         elif skill == "undock":
             if state["dock"] is None:
                 raise RuntimeError("Not at a dock")
-            goal = None
-        elif skill not in ("dock", "navigate"):
+        elif skill not in ("dock", "navigate", "return_home"):
             raise ValueError(f"Unsupported Freight action: {skill}")
         self._check(state, cargo)
-        # Refuse to leave the unloading bay while a mobile handler is beside the tray.
-        if state["dock"] == "dock_b" and goal != "dock_b":
-            for other in self.others:
-                pos = other.get_position_orientation()[0].tolist()
-                if math.dist(pos[:2], self.stations["dock_b"]) < .80:
-                    raise RuntimeError(f"{other.name} has not cleared the unloading bay")
-        if skill == "undock":
+        if skill == "return_home":
+            point = self.home
+        elif skill == "undock":
             x, y = self.stations[state["dock"]]
-            return (yield from self._drive((x + (.15 if state["dock"] == "dock_a" else -.15), y), []))
-        if goal not in self.stations:
+            centre = sum(p[0] for p in self.stations.values()) / len(self.stations)
+            point = (x + math.copysign(.15, centre - x), y)
+        elif goal in self.stations:
+            point = self.stations[goal]
+        else:
             raise ValueError(f"Unknown freight station: {goal}")
-        result = yield from self._drive(self.stations[goal], cargo)
-        if result["dock"] != goal:
+        if state["dock"] != goal or goal is None:
+            self.check_departure(state)
+        result = yield from self._drive(point, cargo)
+        if goal is not None and result["dock"] != goal:
             raise RuntimeError(f"Missed dock {goal}")
         return result
+
+    def check_departure(self, state):
+        for other in self.others:
+            if "base" in other.controller_action_idx:
+                pos = other.get_position_orientation()[0].tolist()
+                if math.dist(pos[:2], self.base_pose()[0][:2]) < .80:
+                    raise RuntimeError(f"{other.name} within clearance radius")
+            for link in getattr(other, "eef_links", {}).values():
+                tip = link.get_position_orientation()[0].tolist()
+                tray = state["tray_position_m"]
+                if math.dist(tip[:2], tray[:2]) < .25 and tip[2] < tray[2] + .35:
+                    raise RuntimeError(f"{other.name} arm within tray clearance")

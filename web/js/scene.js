@@ -60,7 +60,7 @@ function entities(robots, objects) {
 function examples(scene, robots) {
   const select = $("examples");
   const choices = [new Option("填入示例", "")];
-  // These coordinated workcells require a complete handoff, not a single transfer.
+  // These examples are optional. The user can change the scope before submitting.
   const mission = {
     dual_buffer_swap: ["双机器人物品交换", "请交换蓝桌上的易拉罐和棕桌上的水瓶，完成后两个中转台都要清空。"],
     inspection_delivery: ["智能巡检与配送", "先看会议室门口的标识牌。绿色就送水，红色就停止配送并告诉我。看不清时也不要进入。"],

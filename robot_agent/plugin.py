@@ -21,6 +21,8 @@ class RobotPlugin:
     tools: dict[str, ToolSpec]
     create_adapter: Callable
     feedback_fields: tuple[str, ...] = ()
+    # Map adapter fixture names to an object role. A [] suffix denotes one or more IDs.
+    binding_roles: dict[str, str] = field(default_factory=dict)
 
 
 # These tools run in the agent, without submitting simulator actions.

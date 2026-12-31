@@ -53,6 +53,8 @@ def _parse_launch(argv):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("command", choices=["serve", "check"])
     cli.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
+    cli.add_argument("--seed", type=int, help="simulation seed (BEHAVIOR_SEED, default: 40)")
+    cli.add_argument("--variant", choices=("default", "green", "red", "gray"), help="BEHAVIOR_VARIANT")
     cli.add_argument("--records", type=Path, default=ROOT / "records")
     cli.add_argument("--host", type=bind_host, help="console and API host (BEHAVIOR_HOST, default: 127.0.0.1)")
     cli.add_argument("--port", type=port, help="console and API port (BEHAVIOR_PORT, default: 18080)")
@@ -82,6 +84,14 @@ def _parse_launch(argv):
         except (ValueError, argparse.ArgumentTypeError):
             cli.error(f"invalid {key} in environment or {args.env_file}")
 
+    if args.seed is None:
+        args.seed = setting("BEHAVIOR_SEED", int, "40")
+    if not 0 <= args.seed < 2 ** 32:
+        cli.error("seed must be in [0, 2**32)")
+    if args.variant is None:
+        args.variant = setting("BEHAVIOR_VARIANT", str, "default")
+    if args.variant not in ("default", "green", "red", "gray"):
+        cli.error("invalid BEHAVIOR_VARIANT")
     if args.host is None:
         args.host = setting("BEHAVIOR_HOST", bind_host, "127.0.0.1")
     if args.port is None:
@@ -148,7 +158,8 @@ def launch(args, directory):
             raise RuntimeError(f"GPU {args.gpu} reserved by another simulator") from None
         return subprocess.Popen(
             [sys.executable, "-Bu", "-m", "behavior_runtime.simulation", "--scene", str(args.scene.resolve()),
-             "--session", str(directory), "--port", str(args.sim_port)],
+             "--session", str(directory), "--port", str(args.sim_port),
+             "--seed", str(args.seed), "--variant", args.variant],
             stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=ROOT,
             env=sim_environment(args, directory), pass_fds=(lock.fileno(),), start_new_session=True)
 
@@ -227,13 +238,15 @@ async def serve(args, scene, values):
 def main(argv=None):
     args, values = _parse_launch(argv)
     scene = load_scene(args.scene)
+    if args.variant != "default" and not any(r["type"] == "turtlebot" for r in scene.robots.values()):
+        raise ValueError("非 default 的标识变体需要具备标识观测的场景")
     launch_info = launch_summary(args)
     if args.command == "check":
         options = {role: asdict(ModelOptions.from_values(values, prefix))
                    for role, prefix in (("planner", "PLANNER"), ("agent", "VLM"))}
         print(json.dumps({"scene_id": scene.id, "digest": scene.digest, "objects": list(scene.objects),
                           "robots": list(scene.robots), "profiles": list(scene.profiles),
-                          "launch": launch_info, "model_options": options}, ensure_ascii=False))
+                          "launch": launch_info, "model_options": options, "seed": args.seed, "variant": args.variant}, ensure_ascii=False))
         return
     print("Launch", json.dumps(launch_info), flush=True)
     asyncio.run(serve(args, scene, values))

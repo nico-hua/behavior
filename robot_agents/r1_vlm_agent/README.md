@@ -1,6 +1,6 @@
 # Galaxea R1 VLM Agent · 双臂装箱与搬箱
 
-R1 用单臂逐件装箱，再用双臂搬运整箱。中心给同一个机器人实例派发任务，两条手臂共用一套控制器和任务状态。
+R1 双臂属于同一机器人实例，支持单臂俯抓与双臂同步搬箱。`workspace.bindings.container` 绑定标定箱体。
 
 <p align="center">
   <img src="../../docs/assets/robots/R1.png" width="300" alt="Galaxea R1，白色横向双臂、两只平行夹爪、可弯折的躯干和带轮底座">
@@ -24,38 +24,20 @@ R1 用单臂逐件装箱，再用双臂搬运整箱。中心给同一个机器�
 | --- | --- |
 | `observe()` | 获取头部和两腕的新画面，观察备料位置、箱口及两侧夹爪。 |
 | `get_robot_pose()` | 读取底盘在世界坐标系中的位置与朝向。 |
-| `get_gripper_state()` | 查询左右爪夹持物 `left`、`right`，箱内物品 `packed`，搬箱阶段 `stage` 和双侧夹持标记 `holding_both`。 |
+| `get_gripper_state()` | 查询左右爪夹持物 `left`、`right` 和同步夹持状态 `holding_both`。 |
 | `move_base_xy(dx, dy)` | 双爪空闲时按世界坐标微调。`dx` 为 −0.20 至 0.20 m，`dy` 为 −0.10 至 0.10 m，目标须留在通道内。 |
-| `pick(target)` | 根据商品选择备料位和工作手臂，自动横移、俯抓并抬起。抓饼干盒时按盒子朝向转腕。 |
-| `place_in(object, target)` | 用当前持物臂把单件商品放入 `blue_tote` 的对应槽位，松爪退出并检查商品是否放稳。 |
-| `grasp_container_bimanual(target)` | 确认订单齐全、双爪空闲且箱子仍在打包台上，同步夹住 `blue_tote` 的两侧。 |
+| `pick(target)` | 根据实际支撑面、抓取朝向和底盘可达范围选择工作臂并俯抓。 |
+| `place_in(object, target)` | 按实测箱内占用选择有足够夹爪净空的位置，释放后核验包含关系和速度。 |
+| `grasp_container_bimanual(target)` | 两爪空闲时抓住可达台面上箱体的两侧，记录此时实际载荷。 |
 | `lift_container()` | 双侧夹牢后同步抬箱，检查箱体已离开台面。 |
-| `carry_container(target)` | 将已抬起的箱子低速移至 `shipping_table` 上方，持续检查夹持、箱体姿态和箱内货物。 |
-| `place_container(object, target)` | 将整箱降到出货台，双爪松开并撤离，确认箱体有支撑且商品齐全。 |
+| `carry_container(target)` | 将已抬起的箱子平移至指定可达台面上方。 |
+| `place_container(object, target)` | 降低箱体、松开双爪，验证下方台面的支撑及原载荷是否仍在箱内。 |
 
-[公共 Worker](../../robot_agent/worker.py) 会为每个子任务加上 `report_task_result(task_id, success, summary, failure_reason)`。用当前 `task_id` 单独上报一次并结束子任务。失败时说明具体原因，成功时省略 `failure_reason` 或传空字符串。
+## 控制与反馈
 
-## 示例 · 场景 08 的装箱顺序
+控制器不读取订单。空箱和部分装载均可搬运，物品来源由实时支撑关系决定。标定箱体沿 X 轴有三个夹爪落点，取决于箱壁尺寸和开爪净空。搬箱时持续检查双侧夹持、腕距、8° 倾角上限和实际载荷。`packed` 与 `stage` 留在执行轨迹中，Agent 无法通过夹爪查询获取整箱清单或流程阶段。
 
-[协同装箱场景](../../configs/scenes/collaborative_packing.yaml) 中，Franka 和 Stretch 先备料并让出工位。`r1_1` 每个装箱节点只处理一件商品，先调用 `pick(target)`，再调用 `place_in(object, target="blue_tote")`。控制器自动对位，无需手动导航。
-
-| 顺序 | 商品 | 备料台 | 工作臂 | 放置位置 |
-| --- | --- | --- | --- | --- |
-| 1 | 水瓶 `water_bottle` | `water_pad` | 左臂 | 箱内 X = −0.143 m |
-| 2 | 饼干盒 `cookie_box` | `food_pad` | 右臂 | 箱内 X = 0 |
-| 3 | 易拉罐 `can` | `drink_pad` | 左臂 | 箱内 X = +0.143 m |
-
-每次放置后，`packed` 应包含截至当前的全部商品，`left` 和 `right` 均应为空。三件齐全后，在同一个搬箱节点中依次调用以下工具。
-
-```text
-get_gripper_state()
-grasp_container_bimanual(target="blue_tote")
-lift_container()
-carry_container(target="shipping_table")
-place_container(object="blue_tote", target="shipping_table")
-```
-
-**搬箱验收**　夹箱、抬箱、移箱后依次检查 `stage` 为 `grasped`、`lifted`、`at_destination`，且 `holding_both=true`。单侧失握、掉货或箱体倾角超过 8° 会触发保护。落台后确认 `placed_on="shipping_table"`、左右爪均为空、`packed` 仍含三件商品。
+[公共 Worker](../../robot_agent/worker.py) 提供 `report_task_result`，任务上报字段在所有型号间共享。
 
 ## 配置与实现
 

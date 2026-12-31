@@ -1,6 +1,7 @@
 """Shared request settings and safe timing events for the two model clients."""
 from dataclasses import dataclass
 import time
+from uuid import uuid4
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,7 @@ def model_result(component, payload, started, reply):
     if "enable_thinking" in payload:
         thinking = "enabled" if payload["enable_thinking"] else "disabled"
     reply = reply if isinstance(reply, dict) else {}
-    event = {"event": "model_result", "component": component, "model": payload["model"],
+    event = {"event": "model_result", "call_id": uuid4().hex, "component": component, "model": payload["model"],
              "thinking": thinking, "duration_ms": round((time.monotonic() - started) * 1000),
              "status": "succeeded" if reply.get("choices") else "failed"}
     usage = reply.get("usage")

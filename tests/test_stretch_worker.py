@@ -124,9 +124,11 @@ class WorkerTests(unittest.TestCase):
         payload = self.chat.call_args_list[0].args[1]
         self.assertEqual(len(payload["tools"]), 12)
         system = payload["messages"][0]["content"]
-        for term in (TASK, "left", "mug", "杯子", REPORT):
+        for term in (TASK, "left", REPORT):
             self.assertIn(term, system)
         self.assertNotIn("blue_table", system)
+        self.assertNotIn("杯子", system)
+        self.assertNotIn("mug", system)
         self.assertIn("杯子在白桌上", payload["messages"][1]["content"])
         self.assertEqual(sum(t["event"] == "observation" for t in self.events), 3)
 

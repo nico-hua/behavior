@@ -22,12 +22,13 @@ def _result(worker: asyncio.Task, task_id: str) -> dict:
     except (asyncio.CancelledError, Exception) as exc:
         return {"status": "unknown", "failure_reason": f"机器人执行结果未确认 {type(exc).__name__}"}
     if (not isinstance(data, dict) or data.get("task_id") != task_id
-            or data.get("status") not in ("succeeded", "failed", "unknown", "cancelled")
+            or data.get("status") not in ("succeeded", "failed", "unknown", "cancelled", "unconfirmed")
             or data.get("success") is not (data["status"] == "succeeded")
             or (data["success"] and data.get("failure_reason"))
             or any(data.get(k) is not None and not isinstance(data[k], str) for k in ("summary", "failure_reason"))):
         return {"status": "unknown", "failure_reason": "机器人上报的 ID 或执行结果无效"}
-    return {"status": data["status"], "summary": data.get("summary"), "failure_reason": data.get("failure_reason")}
+    return {k: data.get(k) for k in ("status", "summary", "failure_reason", "evidence_refs",
+                                    "local_retries") if k in data or k in ("summary", "failure_reason")}
 
 
 async def execute(plan: Plan, dispatch: Callable[[dict, threading.Event], Awaitable[dict]],
@@ -65,20 +66,21 @@ async def execute(plan: Plan, dispatch: Callable[[dict, threading.Event], Awaita
             for key, node in nodes.items():
                 if key not in ready or node.robot_id in busy:
                     continue
-                busy.add(node.robot_id)
                 ready.remove(key)
+                busy.add(node.robot_id)
+                fields = ("task_id", "robot_id", "status", "summary", "evidence_refs")
                 summaries = {
-                    parent: {k: rows[parent][k] for k in ("task_id", "robot_id", "status", "summary")}
+                    parent: {k: rows[parent][k] for k in fields if k in rows[parent]}
                     for parent in node.depends_on
                 }
                 task = {"node_id": key, "task_id": rows[key]["task_id"], "robot_id": node.robot_id,
                         "description": node.description, "dependency_results": summaries}
-                if node.placement is not None:
-                    task["placement"] = node.placement.model_dump()
                 update(key, status="running", started_at=_now())
                 stops[key] = threading.Event()
                 active[asyncio.create_task(dispatch(task, stops[key]))] = key
 
+            if not active:
+                continue
             await asyncio.wait({*active, cancel_waiter}, return_when=asyncio.FIRST_COMPLETED)
             # Process the entire completion batch before considering any new dispatch.
             for worker in list(active):

@@ -74,7 +74,8 @@ class JointSimulation:
         append_record(job.directory / "physical_checks.jsonl", check)
         append_record(job.directory / "robot_actions.jsonl",
                       {**job.context, "action": row, "physical_checks": [check]})
-        self.api.finish(rid, row, objects=check["after"]["objects"])
+        self.api.finish(rid, row, objects=check["after"]["objects"],
+                        position=self.adapters[rid].base_pose()[0])
         del self.running[rid]
         self.adapters[rid].phase = None
 

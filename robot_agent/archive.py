@@ -39,15 +39,18 @@ class MessageArchive:
         self.directory = Path(directory)
         self.images = self.directory / "images"
         self.log = self.directory / "messages.jsonl"
+        self.requests = self.directory / "requests.jsonl"
         self.secret = secret
         self.seq = 0
         self.directory.mkdir(mode=0o700)
         try:
             self.images.mkdir(mode=0o700)
             _write_new(self.log, b"")
+            _write_new(self.requests, b"")
             _sync_directory(self.directory)
             _sync_directory(self.directory.parent)
         except OSError:
+            self.requests.unlink(missing_ok=True)
             self.log.unlink(missing_ok=True)
             if self.images.exists():
                 self.images.rmdir()
@@ -64,6 +67,22 @@ class MessageArchive:
         if isinstance(value, dict):
             return {self._clean(k): self._clean(v) for k, v in value.items() if k != "reasoning_content"}
         return value
+
+    def record_request(self, payload, step, image_placeholder):
+        """Replay via the transcript prefix plus the image blocks retained for this request."""
+        messages = payload["messages"]
+        if len(messages) != self.seq:
+            raise ValueError("Request does not match the message archive")
+        visible = [i for i, m in enumerate(messages, 1) if isinstance(m.get("content"), list)
+                   and any(block.get("type") == "image_url" for block in m["content"])]
+        row = {k: self._clean(v) for k, v in payload.items() if k != "messages"}
+        row.update(step=step, message_count=self.seq, visible_image_messages=visible,
+                   image_placeholder=image_placeholder)
+        data = (json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        with self.requests.open("ab", buffering=0) as log:
+            if log.write(data) != len(data):
+                raise OSError("Short request archive write")
+            os.fsync(log.fileno())
 
     def append(self, message, step, *, images=None):
         """Add a chat message with each image_url supplied as (camera name, original JPEG)."""

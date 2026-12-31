@@ -5,7 +5,7 @@ import { renderEvents } from "./events.js";
 const states = {
   planning: ["规划中","busy"], planned: ["仅规划完成","busy"], running: ["执行中","busy"],
   cancelling: ["取消中","warn"], succeeded: ["执行成功","good"], failed: ["失败","bad"],
-  interrupted: ["执行中断","warn"], cancelled: ["已取消","warn"],
+  unconfirmed: ["证据不足","warn"], interrupted: ["执行中断","warn"], cancelled: ["已取消","warn"],
 };
 const active = status => ["running", "planning", "cancelling"].includes(status);
 const validId = id => /^[a-f0-9]{32}$/.test(id);
@@ -62,7 +62,7 @@ export function createTasks(refreshHealth, fillInstruction) {
     const target = $("node");
     target.hidden = !node;
     if (!node) return;
-    const row = Object.hasOwn(run.tasks, id) ? run.tasks[id] : null;
+    const row = Object.hasOwn(run.tasks || {}, id) ? run.tasks[id] : null;
     const key = JSON.stringify([node, row]);
     if (target.dataset.key === key) return;
     target.dataset.key = key;
@@ -87,7 +87,7 @@ export function createTasks(refreshHealth, fillInstruction) {
       return;
     }
     const parents = new Set(steps.flatMap(s => s.depends_on || []));
-    const summaries = steps.filter(step => !parents.has(step.id) && run.tasks[step.id]?.summary);
+    const summaries = steps.filter(step => !parents.has(step.id) && run.tasks?.[step.id]?.summary);
     box.hidden = !summaries.length;
     box.open = false;
     box.dataset.run = run.id;
@@ -117,6 +117,9 @@ export function createTasks(refreshHealth, fillInstruction) {
     const total = steps.length;
     $("progress").textContent = run.status === "planned" ? total + " 个节点 · 未派发，执行时将重新规划" :
       total ? (run.summary?.succeeded || 0) + " / " + total + " 节点成功" : "";
+    if (run.plans?.length > 1) {
+      $("progress").textContent += " · 规划 " + run.plans.length + " 次";
+    }
     renderDag($("dag"), run, selected.nodeId, node => {
       selected.nodeId = node === selected.nodeId ? null : node;
       paint();

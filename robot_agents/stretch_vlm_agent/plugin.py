@@ -24,7 +24,5 @@ PLUGIN = RobotPlugin(
         "place_in": ToolSpec({"object": "graspable", "target": "container"}),
         "release": ToolSpec(),
     },
-    feedback_fields=("pan_deg", "tilt_deg", "target_pan_deg", "target_tilt_deg",
-                     "actual_distance_m", "actual_angle_deg", "base_xy_yaw", "controller_result",
-                     "held_object", "gripper_open", "retracted", "placed_on"),
+    feedback_fields=("pan_deg", "tilt_deg", "actual_distance_m", "actual_angle_deg", "controller_result"),
 )

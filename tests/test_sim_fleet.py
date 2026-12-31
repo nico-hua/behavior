@@ -130,6 +130,7 @@ class FleetTests(unittest.TestCase):
     def test_failed_reset_keeps_actions_and_stale_images_offline_until_republished(self):
         camera = "/robots/robot_1/cameras/head"
         reset = self.client.post("/reset").headers["Location"]
+        self.assertNotIn("position_m", self.client.get("/scene/state").json()["robots"]["robot_1"])
         self.assertEqual(self.client.get(camera).status_code, 503)
         self.api.run_reset(lambda: {"success": False, "error": "unstable"})
         failed = self.client.get(reset).json()
@@ -146,6 +147,41 @@ class FleetTests(unittest.TestCase):
                          {rid: {"head": b"new"} for rid in self.adapters}, {}, reset_count=1)
         self.assertEqual(self.client.get(camera).content, b"new")
         self.assertEqual(self.submit("robot_1", "blue_table").status_code, 202)
+
+    def test_reset_clears_slot_history_and_station_but_keeps_unique_task_ids(self):
+        tid = uuid4().hex
+        old = self.submit("robot_1", "blue_table", task_id=tid).headers["Location"]
+        for _ in range(4):
+            self.world.tick()
+        self.assertTrue(self.api.occupied)
+        self.client.post("/reset")
+        self.api.run_reset(lambda: {"success": True})
+        self.assertIsNone(self.api.scene_state()["robots"]["robot_1"]["last_action_id"])
+        self.assertEqual(self.client.get(old).status_code, 404)
+        self.assertFalse(self.api.occupied)
+        self.api.publish(7, [], {rid: {} for rid in self.adapters}, {rid: {} for rid in self.adapters}, {})
+        self.assertEqual(self.submit("robot_1", "blue_table", task_id=tid).status_code, 409)
+        self.assertEqual(self.submit("robot_1", "blue_table").status_code, 202)
+
+    def test_station_released_on_measured_departure_and_not_on_small_drift(self):
+        self.submit("robot_1", "blue_table")
+        for _ in range(4):
+            self.world.tick()
+        for tick, x, status in [(5, .02, 409), (6, .82, 202)]:
+            self.api.publish(tick, [], {"robot_1": {"position_m": [x, 0, 0]}, "robot_2": {}},
+                             {rid: {} for rid in self.adapters}, {})
+            self.assertEqual(self.submit("robot_2", "blue_table").status_code, status)
+
+    def test_mounted_surface_and_pick_source_reserved_until_action_finishes(self):
+        self.api.mounted["robot_1"] = {"blue_table"}
+        self.assertEqual(self.submit("robot_1", "brown_table").status_code, 202)
+        self.assertEqual(self.submit("robot_2", "blue_table").status_code, 409)
+        for _ in range(4):
+            self.world.tick()
+        self.assertEqual(self.submit("robot_2", "can", skill="pick").status_code, 202)
+        self.api.publish(7, [{"id": "can", "on": [], "held_by": "robot_2"}],
+                         {rid: {} for rid in self.adapters}, {rid: {} for rid in self.adapters}, {})
+        self.assertEqual(self.submit("robot_1", "blue_table").status_code, 409)
 
     def test_queued_cancel_is_idempotent_and_does_not_cancel_replacement(self):
         with ThreadPoolExecutor(2) as pool:

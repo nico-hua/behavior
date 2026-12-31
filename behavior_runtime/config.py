@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import ROOT
+from robot_agent.plugin import load_plugin
 from robot_agent.skills import function_tools, validate_skills
 
 DEFAULT_SCENE = ROOT / "configs/scenes/rs_int.yaml"
@@ -54,17 +55,6 @@ class Room(Strict):
     simulation: dict
 
 
-class Checkpoint(Strict):
-    """Conditions for releasing a shared work area to the next robot."""
-    robot: Id
-    after: list[Id] = Field(default_factory=list)
-    placement: dict[Literal["object", "target"], Id] | None = None
-    finish_at: Id | None = None
-    actions: list[Id] = Field(default_factory=list)
-    state: dict[Id, bool | str] = Field(default_factory=dict)
-    inside: dict[Id, Id] = Field(default_factory=dict)
-
-
 class Approach(Strict):
     offset_xy: list[float] = Field(min_length=2, max_length=2)
     yaw_deg: float = 0
@@ -84,6 +74,8 @@ class Object(Strict):
 
 class Workspace(Strict):
     reachable_surfaces: list[Id]
+    # Calibration: physical devices and fixtures associated with an adapter.
+    bindings: dict[Id, Id | list[Id]] = Field(default_factory=dict)
 
 
 class Robot(Strict):
@@ -116,7 +108,6 @@ class Layout(Strict):
     objects: list[Object]
     robots: list[Robot] = Field(min_length=1)
     stream: Stream = Field(default_factory=Stream)
-    checkpoints: dict[Id, Checkpoint] | None = None
 
     @model_validator(mode="after")
     def check_layout(self):
@@ -130,6 +121,10 @@ class Layout(Strict):
             if not math.isclose(math.hypot(*robot.orientation), 1, abs_tol=1e-4):
                 raise ValueError(f"{robot.id} orientation must be a unit quaternion (xyzw)")
             if robot.workspace:
+                for key, value in robot.workspace.bindings.items():
+                    refs = value if isinstance(value, list) else [value]
+                    if not refs or len(refs) != len(set(refs)) or set(refs) - roles.keys():
+                        raise ValueError(f"{robot.id} has invalid object binding {key}")
                 surfaces = robot.workspace.reachable_surfaces
                 if len(surfaces) != len(set(surfaces)):
                     raise ValueError(f"Duplicate reachable surface for {robot.id}")
@@ -166,7 +161,7 @@ class Profile(Strict):
     @model_validator(mode="after")
     def check_camera_names(self):
         # Frame names share the observation/event namespace for replay compatibility.
-        reserved = {"session", "errors", "event", "step", "at", "seq", "run_id", "node_id", "task_id", "robot_id"}
+        reserved = {"session", "errors", "event", "step", "at", "seq", "evidence_ref", "run_id", "node_id", "task_id", "robot_id"}
         if conflicts := reserved.intersection(self.cameras):
             raise ValueError(f"Camera names conflict with event metadata: {sorted(conflicts)}")
         return self
@@ -181,10 +176,18 @@ class SceneCatalog:
         self.objects = {o["id"]: o for o in self.layout["objects"]}
         self.robots = {r["id"]: r for r in self.layout["robots"]}
         self.profiles = profiles
-        self.checkpoints = layout.checkpoints or {}
-        if self.checkpoints:
-            from .coordination import check_config
-            check_config(self)
+        for uid, robot in self.robots.items():
+            plugin = load_plugin(profiles[robot["type"]]["implementation"]["controller"])
+            bindings = robot.get("workspace", {}).get("bindings", {})
+            if bindings.keys() != plugin.binding_roles.keys():
+                raise ValueError(f"{uid} requires exactly these fixture bindings: {sorted(plugin.binding_roles)}")
+            for key, role in plugin.binding_roles.items():
+                value = bindings[key]
+                if isinstance(value, list) != role.endswith("[]"):
+                    raise ValueError(f"{uid} expected {role} for binding {key}")
+                refs = value if isinstance(value, list) else [value]
+                if any(role.removesuffix("[]") not in self.objects[ref]["roles"] for ref in refs):
+                    raise ValueError(f"{uid} binding {key} requires {role}")
         resolved = json.dumps(self.resolved(), ensure_ascii=False, sort_keys=True, allow_nan=False)
         self.digest = hashlib.sha256(resolved.encode()).hexdigest()
 
@@ -212,27 +215,50 @@ class SceneCatalog:
                 for k, v in result.items()}
 
     def context(self, snapshot: dict) -> dict:
-        live = {obj["id"]: obj for obj in snapshot["objects"]}
+        """Project only the baseline input. A missing live fact never falls back to the initial pose."""
+        live = {obj["id"]: obj for obj in snapshot.get("objects", [])}
         objects = []
         for uid, obj in self.objects.items():
-            view = {k: obj[k] for k in ("id", "name", "description", "roles")}
             current = live.get(uid, {})
-            view.update({k: current[k] for k in ("position_m", "on", "inside", "held_by", "category", "color")
-                         if k in current})
+            spec = obj["simulation"]
+            dimensions = current.get("aabb_extent_m")
+            origin = "simulation.aabb" if dimensions is not None else None
+            if dimensions is None and "bounding_box" in spec:
+                dimensions, origin = spec["bounding_box"], "config.bounding_box"
+            if (dimensions is None and spec.get("primitive_type") == "Cube"
+                    and isinstance(spec.get("scale"), list) and "size" in spec):
+                dimensions = [v * spec["size"] for v in spec["scale"]]
+                origin = "config.cube"
+            view = {k: obj[k] for k in ("id", "name", "roles")}
+            view.update(category=current.get("category", spec.get("category")),
+                        dimensions_m=dimensions, dimensions_source=origin,
+                        fixed_base=spec.get("fixed_base"))
+            for key in ("position_m", "orientation_xyzw", "aabb_center_m", "on", "inside", "held_by"):
+                view[key] = current.get(key)
+            # Never expose inspection colors, raw joint diagnostics or evaluator fields.
             objects.append(view)
-        types = {}
-        for kind, profile in self.profiles.items():
-            active = {tool["function"]["name"] for tool in function_tools(self, kind)}
-            types[kind] = {"description": profile["description"], "limitations": profile["limitations"],
-                           "skills": {k: v for k, v in profile["skills"].items() if k in active}}
-        return {
-            "scene": {"id": self.id, "description": self.description, "objects": objects,
-                      **({"checkpoints": self.layout["checkpoints"]} if self.checkpoints else {})},
-            "robots": [{**{k: r[k] for k in ("id", "type", "description", "workspace") if k in r},
-                        "state": snapshot["robots"][uid]}
-                       for uid, r in self.robots.items()],
-            "robot_types": types,
-        }
+        robots, types = [], {}
+        for uid, robot in self.robots.items():
+            kind = robot["type"]
+            profile = self.profiles[kind]
+            tools = function_tools(self, kind, robot_id=uid)
+            skills = [tool["function"]["name"] for tool in tools]
+            model = types.setdefault(kind, {"description": profile["description"],
+                                           "limitations": profile["limitations"], "skills": {}})
+            model["skills"].update({name: profile["skills"][name] for name in skills})
+            current = snapshot.get("robots", {}).get(uid, {})
+            state = {key: current.get(key) for key in ("position_m", "orientation_xyzw", "yaw_rad", "busy")}
+            for key in ("gripper_open", "held_object", "retracted", "braked"):
+                if key in current:
+                    state[key] = current[key]
+            robots.append({**{k: robot[k] for k in ("id", "type", "workspace") if k in robot},
+                           "state": state, "skills": skills})
+        return deepcopy({
+            "scene": {"id": self.id, "objects": objects,
+                      "source": {"static": "config", "poses_and_relations": "simulation",
+                                 "tick": snapshot.get("tick"), "frame": "world", "missing": "unknown"}},
+            "robots": robots, "robot_types": types,
+        })
 
 
 def load_scene(path: str | Path = DEFAULT_SCENE, *, types: Path = TYPES) -> SceneCatalog:

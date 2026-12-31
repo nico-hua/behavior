@@ -8,6 +8,7 @@ from .model_transport import ModelError, post_chat
 from .plugin import CLIENT_TOOLS
 
 _UNCERTAIN = ("unknown", "indeterminate")
+_IMAGE_PLACEHOLDER = "（较早采样，图像已归档为元数据）"
 
 
 class IncompleteReply(ModelError):
@@ -36,10 +37,15 @@ def _record_message(archive, message, step, *, images=None):
             raise ArchiveError("message_archive_write_failed") from exc
 
 
-def _chat(config, messages, timeout, cancel_requested, *, tools, emit=None, step=None):
+def _chat(config, messages, timeout, cancel_requested, *, tools, emit=None, step=None, archive=None):
     """Use a single request per decision. Transport failures never replay a robot tool."""
     payload = {"model": config.model, "messages": messages, "tools": tools, "stream": False}
     payload.update(config.options.chat_fields(config.model))
+    if hasattr(archive, "record_request"):
+        try:
+            archive.record_request(payload, step, _IMAGE_PLACEHOLDER)
+        except Exception as exc:
+            raise ArchiveError("message_archive_write_failed") from exc
     started = time.monotonic()
     reply = None
     try:
@@ -69,7 +75,8 @@ def _observation(messages, robot, after, step, emit, archive):
     tag = f"observation:{step + 1}"
     blocks = [{"type": "text", "text": f"机器人传感器反馈 | {tag} | session={session}"}]
     images = {}
-    event = {"event": "observation", "step": step, "session": session, "errors": obs.get("errors") or {}}
+    event = {"event": "observation", "step": step, "session": session,
+             "evidence_ref": tag, "errors": obs.get("errors") or {}}
     for name in robot.cameras:
         label = name.upper()
         frame = obs.get(name)
@@ -91,7 +98,7 @@ def _observation(messages, robot, after, step, emit, archive):
            and any(b.get("type") == "image_url" for b in m["content"])]
     for msg in old[:-1]:
         msg["content"] = [
-            b if b.get("type") != "image_url" else {"type": "text", "text": "（较早采样，图像已归档为元数据）"}
+            b if b.get("type") != "image_url" else {"type": "text", "text": _IMAGE_PLACEHOLDER}
             for b in msg["content"]
         ]
     messages.append(observation)
@@ -126,6 +133,11 @@ class _Run:
         # A transport or archive exception must never release a robot that
         # might still be executing the last command.
         self.execution_uncertain = False
+        self.evidence = set()
+        self.confirmed = []
+        self.pending_recovery = False
+        self.recoveries = 0
+        self.exhausted = False
 
     def _check_cancelled(self):
         if self.cancel_requested():
@@ -144,7 +156,7 @@ class _Run:
         tools = [self.assignment.report_tool] if report_only else self.assignment.tools
         try:
             msg = _chat(self.config, self.messages, remaining, self.cancel_requested, tools=tools,
-                        emit=self.emit, step=step)
+                        emit=self.emit, step=step, archive=self.archive)
         except IncompleteReply as exc:
             _record_message(self.archive, exc.message, step)
             raise
@@ -163,6 +175,15 @@ class _Run:
             name, report = self.assignment.parse(calls[0])
         except ValueError as exc:
             return {"status": "failed", "error": f"invalid_report: {exc}"}
+        if set(report["evidence_refs"]) - self.evidence:
+            return {"status": "failed", "error": "invalid_report: unknown evidence_refs"}
+        if report["success"] and not report["evidence_refs"]:
+            # Old boolean-only reporters have no references. Attach an actual local observation.
+            report["evidence_refs"] = self.confirmed[-1:]
+        if report["success"] and not set(report["evidence_refs"]).intersection(self.confirmed):
+            return {"status": "unconfirmed", "error": "missing_success_evidence"}
+        if self.exhausted and report["success"]:
+            return {"status": "failed", "error": "local_recovery_exhausted"}
         if report["success"] and not self.robot.confirm_session(self.assignment.session):
             self._check_cancelled()
             self._remaining()
@@ -171,7 +192,7 @@ class _Run:
         _record_message(self.archive, {"role": "tool", "tool_call_id": calls[0]["id"],
                                        "content": '{"accepted":true}'}, step)
         self.emit({"event": "task_report", "step": step, "tool": name, "arguments": report})
-        return {"status": "succeeded" if report["success"] else "failed", "report": report}
+        return {"status": report["status"], "report": report}
 
     def _tool(self, call, step, *, single):
         name = call["function"]["name"]
@@ -192,7 +213,19 @@ class _Run:
 
         status = result.get("status")
         self.execution_uncertain = status in _UNCERTAIN
+        ref = f"tool:{step}"
+        if single:
+            self.evidence.add(ref)
+            result = dict(result, evidence_ref=ref)
         note = {"event": "tool_result", "step": step, "tool": name, "status": status}
+        if single:
+            note["evidence_ref"] = ref
+            if status == "succeeded":
+                # observe only schedules a camera read; the frame is verified below.
+                if name != "observe":
+                    self.confirmed.append(ref)
+                if "feedback" in result:
+                    note["feedback"] = result["feedback"]
         for key in ("action_id", "error"):
             if result.get(key):
                 note[key] = result[key]
@@ -202,6 +235,19 @@ class _Run:
         _record_message(self.archive, message, step)
         self.messages.append(message)
         return result
+
+    def _recover(self, step):
+        """After a confirmed failure the model may choose a new action. Never replay commands here."""
+        limit = self.assignment.max_local_retries
+        self.exhausted = self.recoveries >= limit or step >= self.config.max_steps
+        if self.exhausted:
+            note = {"role": "user", "content": "本节点已达到局部恢复次数上限，仅可上报失败或无法确认。"}
+            _record_message(self.archive, note, step)
+            self.messages.append(note)
+            self.emit({"event": "local_recovery_exhausted", "step": step,
+                       "retries_used": self.recoveries, "max_local_retries": limit})
+        else:
+            self.pending_recovery = True
 
     def run(self):
         for message in self.messages:
@@ -219,6 +265,8 @@ class _Run:
             return {"status": "incomplete", "answer": "摄像头未返回首帧，无法依据现场画面执行任务。",
                     "error": "initial_images_unavailable"}
 
+        self.evidence.add("observation:1")
+        self.confirmed.append("observation:1")
         seen_ids = set()
         report_only = False
         for step in range(1, self.config.max_steps + 2):
@@ -244,11 +292,18 @@ class _Run:
             if report_only:
                 return {"status": "failed", "error": "missing_report"}
 
+            if self.pending_recovery:
+                self.recoveries += 1
+                self.pending_recovery = False
+                self.emit({"event": "local_recovery", "step": step, "retries_used": self.recoveries,
+                           "max_local_retries": self.assignment.max_local_retries})
             self.messages.append(msg)
             ended_at = None
+            failed = False
             for call in calls:
                 result = self._tool(call, step, single=len(calls) == 1)
                 ended_at = result.get("ended_at")
+                failed |= result.get("status") in ("failed", "timed_out")
                 if result.get("status") in _UNCERTAIN:
                     return {"status": "incomplete", "answer": "机器人动作结果尚未确认，已停止后续操作。",
                             "error": "unknown_action_result", "action_id": result.get("action_id")}
@@ -257,16 +312,30 @@ class _Run:
                     raise _TaskCancelled()
             self._check_cancelled()
             self._remaining()
-            current_session, _ = _observation(self.messages, self.robot, ended_at, step, self.emit, self.archive)
+            current_session, has_images = _observation(
+                self.messages, self.robot, ended_at, step, self.emit, self.archive)
             self._check_cancelled()
             if current_session != session:
                 return {"status": "incomplete", "answer": "机器人会话发生变化，已停止当前任务。",
                         "error": "session_changed"}
+            if has_images:
+                if len(calls) == 1 and result.get("observation_follows"):
+                    self.confirmed.append(f"tool:{step}")
+                self.evidence.add(f"observation:{step + 1}")
+                self.confirmed.append(f"observation:{step + 1}")
+            if failed:
+                self._recover(step)
+                report_only = self.exhausted
 
 
 def run_task(config, robot, instruction, emit, archive=None, *, assignment):
     """Run one assignment. Only a validated report can close a successful task."""
     task = _Run(config, robot, instruction, emit, archive, assignment)
+    result = _guarded_run(task)
+    return dict(result, local_retries=task.recoveries)
+
+
+def _guarded_run(task):
     try:
         return task.run()
     except _TaskCancelled:

@@ -9,7 +9,7 @@
 - [查看场景、机器人和 WebRTC](#scene)
 - [重置场景](#reset)
 - [仿真调试、Stretch 与 Franka 动作](#sim)
-- [高架交接场景验收](high-shelf-transfer.md)
+- [高架交接场景](scenes.md#handoff) · [查询任务终态](scenes.md#snapshot)
 - [常见问题](#errors)
 
 <a id="start"></a>
@@ -65,6 +65,9 @@ curl -fsS "$API/health" | jq .
 | ------------- | ------------ | ------------------------------------------------------------------------- |
 | `task`      | 字符串，必填 | 去掉首尾空白后为 1～4096 个字符。也可用 `instruction`，两个字段选一个   |
 | `plan_only` | 布尔值，可选 | 默认 `false`，规划成功后立即执行。`true` 只调用中心模型生成并归档计划 |
+| `pair_id` | 字符串，可选 | 离线配对标识，最长 128 个字符。不会发给模型 |
+| `max_replans` | 整数，可选 | 默认 0，范围 0～3。无效提案修订和已确认执行失败后的中心重规划共用此预算 |
+| `max_local_retries` | 整数，可选 | 默认 1，范围 0～5。每次派单内工具已知失败后允许 Agent 自主恢复的次数，仍受最大步数和超时约束 |
 
 **规划并执行。** 以下指令适用于[双机示例场景](../configs/scenes/rs_int_dual.yaml)。成功后将本次运行 ID 保存在 `$ID`。
 
@@ -81,6 +84,16 @@ ID=$(curl -sS "$API/tasks" -H 'Content-Type: application/json' \
   -d '{"task":"将蓝桌上的易拉罐放入垃圾桶。","plan_only":true}' \
   | jq -er '.id // error(tostring)') && echo "ID=$ID"
 ```
+
+**仅规划示例**　在协同装箱场景下，仅检查单件订单的规划并允许一次修订。删除 `plan_only` 后会触发实际执行。
+
+```bash
+ID=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
+  -d '{"task":"收集高架上的饮用水，将它装入蓝色周转箱，再把整箱搬到出货台。","plan_only":true,"max_replans":1,"max_local_retries":1,"pair_id":"p001"}' | jq -er .id)
+curl -fsS "$API/tasks/$ID" | jq '{status,plans,plan_version,budget,recoveries,timing,previous_tasks}'
+```
+
+`plans` 记录所有提案及校验结果。发现物体 ID 漏标、错配、未知或未按格式标注时，`plans[].warnings` 会列出警告，仍允许派单，不消耗重规划次数。没有警告时可省略该字段。`plan` 和 `tasks` 对应当前通过的图，`previous_tasks` 保留先前版本的节点结果。每次派单有独立 `task_id`。`timing.total_ms` 采用控制器单调时钟，`planning_ms` 从受理到第一次实际下发，`execution_ms` 从第一次下发到终止并归档终态。没有派发时只有总耗时。详情见[规划协议](../central_planner/README.md)与[任务终态快照](scenes.md#snapshot)。
 
 受理响应包含 `id`、`status`、`plan_only`、`started_at`，响应头 `Location` 指向 `/tasks/{id}`。若没有打印 ID，先检查报错和近期任务。连接中断时不要直接重复提交，以免重复执行。
 
@@ -101,13 +114,18 @@ curl -fsS "$API/tasks/$ID" | jq .
 # 单独查看 DAG。规划完成前 plan 可能为 null
 curl -fsS "$API/tasks/$ID" | jq '.plan.tasks'
 
+# 查看每次规划的校验结果和物体标注警告
+curl -fsS "$API/tasks/$ID" | jq '.plans[] | {attempt, valid, warnings: (.warnings // [])}'
+
 # 查看各节点的机器人、上报摘要和失败原因
 curl -fsS "$API/tasks/$ID" | jq '.tasks | to_entries[] |
   {node_id: .key, robot_id: .value.robot_id, task_id: .value.task_id,
    status: .value.status, summary: .value.summary, failure_reason: .value.failure_reason}'
 ```
 
-`plan.tasks[]` 中的 `id` 是图内节点名，`depends_on` 为直接前置节点名。顶层 `tasks` 按节点名索引，节点内的 `task_id` 用于机器人上报和轨迹关联。查询、取消整条指令始终使用 **提交时的 `$ID`**。
+`plan` 只包含 `tasks` 数组。每个子任务有四个字段。`id` 是节点名，`robot_id` 指定执行者，`description` 说明子任务目标，`depends_on` 是直接前驱节点名数组。提示词要求模型在描述中每次提到物体或台面时都附场景 ID，例如“确认蓝桌（blue_table）上的易拉罐（can）是否直立”。派发时机器人读取描述和直接前驱结果摘要。节点不再单独传环境上下文。
+
+顶层 `tasks` 按节点名索引运行结果，`task_id` 用于上报和轨迹关联。查询、取消整条指令始终使用 **提交时的 `$ID`**。
 
 <a id="model-usage"></a>
 
@@ -137,6 +155,8 @@ done
 | `prompt_tokens`、`completion_tokens`、`total_tokens` | 输入、输出和总 Token 数。每次请求优先取服务商的总数，若缺失且输入和输出均已知，则取两者之和 |
 | `reasoning_tokens`、`cache_hit_tokens` | 思考 Token 属于输出，缓存命中 Token 属于输入，两者都不再加到总数中 |
 | `missing_usage_calls` | 缺少总 Token 数且无法从输入和输出推算的请求次数。大于零时，已知总量只覆盖部分请求 |
+| `usage_complete`、`complete_total_tokens` | 用量完整性与可用于比较的总量。缺失时后者为 `null`，`total_tokens` 仍保留已知小计 |
+| `coverage`、`missing_reasons` | 有总用量的调用占比及缺失原因。没有调用时覆盖率为空。按 `call_id` 去重 |
 
 各用量字段只累加有数据的请求。若已有请求但某字段始终缺失，该字段为 `null`。零次调用时 `total_tokens` 为 `0`。仅规划的任务可只查 `.model_usage.planner`，每次请求的详细信息见[模型调用事件](#model-result)。
 
@@ -157,11 +177,12 @@ done
 | ------------------------------------------- | ---------------------------------------------------------- |
 | `planning` / `running` / `cancelling` | 规划中 / 执行中 / 正在停止                                 |
 | `planned`                                 | 仅规划完成，未派发机器人                                   |
-| `succeeded`                               | 所有节点成功                                               |
+| `succeeded`                               | 所有子任务均已有效上报成功，物理结果可查终态快照                                               |
+| `unconfirmed` | 缺少目标证据，后继不会执行。节点 `unknown` 另表示动作结果不明，需检查 `/health` 并重置 |
 | `failed`                                  | 规划或执行失败。查看 `error` 和节点的 `failure_reason` |
 | `cancelled` / `interrupted`             | 已取消 / 控制进程中断后恢复了记录                          |
 
-顶层 `summary` 统计各状态的节点数量，文字结果在各节点的 `summary` 中。节点失败会停止派发，未执行节点标为 `skipped`，系统不自动重规划。`Ctrl+C` 只停止本地轮询。
+顶层 `summary` 统计各状态的节点数量，文字结果在各节点的 `summary` 中。节点失败会停止派发，未执行节点标为 `skipped`，默认不重规划。若显式配置了预算，可在确认失败且会话可用时重新生成剩余任务。证据不足、动作状态不明或用户取消均不会自动重试。`Ctrl+C` 只停止本地轮询。
 
 ### 2.4 查询事件 · `GET /tasks/{id}/events`
 
@@ -200,13 +221,13 @@ curl -fsS "$API/tasks/$ID/events?limit=1000" |
 
 ```bash
 ID=$(curl -fsS "$API/tasks" -H 'Content-Type: application/json' \
-  -d '{"task":"请把高架上的水瓶送到客厅的绿色目标桌上，保持水瓶直立。"}' | jq -er .id)
+  -d '{"task":"将高架上的水瓶放到目的桌。"}' | jq -er .id)
 curl -fsS "$API/tasks/$ID" | jq '{id,status,plan,tasks,error}'
-curl -fsS "$API/tasks/$ID/events?limit=1000" | jq '.events[] | select(.event=="placement_check")'
+curl -fsS "$API/tasks/$ID" | jq '.plan.tasks[]? | {id,robot_id,description,depends_on}'
 curl -fsS "$API/scene" | jq '.objects[] | select(.id=="water_bottle") | {on,held_by,aabb_center_m}'
 ```
 
-`plan.tasks[].placement` 记录本段的物品和目标台面。每次成功放置后，`placement_check` 记录验证结果及多帧的倾斜角、落点偏移、持有者和固定臂撤离状态。完成后可用 `python -B -m tests.verify_handoff "$ID" --offline` 核对磁盘记录。
+中心按机器人上报推进任务。可从 `/scene` 查看物体实时位置、支撑关系和持有者。完成后可查[任务终态快照](scenes.md#snapshot)，核对该次任务结束时的物体关系。
 
 ### 2.5 取消任务 · `POST /tasks/{id}/cancel`
 

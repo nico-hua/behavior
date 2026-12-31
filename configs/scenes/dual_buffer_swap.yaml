@@ -1,7 +1,7 @@
 version: 1
 scene:
   id: dual_buffer_swap
-  description: 先并行将罐、水瓶送到各自近端中转台并各自退回原桌，左车再从右台接水瓶回蓝桌，左车归位后右车才从左台接罐回棕桌。全过程单通道，必须让行。
+  description: 两张桌子和两座中转台
   simulation:
     type: InteractiveTraversableScene
     scene_model: Rs_int
@@ -100,36 +100,13 @@ objects:
 robots:
 - id: robot_1
   type: stretch
-  description: 左车，先搬罐到左台并导航退回蓝桌，待两台就绪取回右台的水瓶。
   position: [-1.52, 0, 0.02]
   workspace: {reachable_surfaces: [blue_table, pad_left, pad_right]}
 - id: robot_2
   type: stretch
-  description: 右车，先搬水瓶到右台并导航退回棕桌，待左车完成再接取左台的罐。
   position: [1.52, 0, 0.02]
   workspace: {reachable_surfaces: [brown_table, pad_left, pad_right]}
 stream:
   camera_eye: [0, 1.35, 2.26]
   camera_target: [0, -0.26, 0.42]
   focal_length_mm: 8.5
-checkpoints:
-  stage_can:
-    robot: robot_1
-    placement: {object: can, target: pad_left}
-    actions: [pick, place_on, navigate]
-    finish_at: blue_table
-  stage_bottle:
-    robot: robot_2
-    placement: {object: water_bottle, target: pad_right}
-    actions: [pick, place_on, navigate]
-    finish_at: brown_table
-  receive_bottle:
-    robot: robot_1
-    after: [stage_can, stage_bottle]
-    placement: {object: water_bottle, target: blue_table}
-    finish_at: blue_table
-  receive_can:
-    robot: robot_2
-    after: [receive_bottle]
-    placement: {object: can, target: brown_table}
-    finish_at: brown_table

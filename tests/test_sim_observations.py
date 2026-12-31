@@ -15,9 +15,19 @@ from behavior_runtime.config import load_scene
 from behavior_runtime.sim.camera_observation import RobotCameras
 from behavior_runtime.sim.overview import OverviewWriter
 from behavior_runtime.sim.scene_observation import robot_pose, world_objects
+from robot_agents.turtlebot_vlm_agent.vision import classify
 
 
 class SceneObservationTests(unittest.TestCase):
+    def test_container_geometry_ignores_robot_roster_and_item_name(self):
+        from behavior_runtime.sim.scene_observation import contains
+        item = SimpleNamespace(name="unlisted_item", aabb_center=[.15, .01, .01], aabb_extent=[.02]*3)
+        box = SimpleNamespace(get_position_orientation=lambda: ([0]*3, [0, 0, 0, 1]))
+        config = {"usd_path": "robot_agents/r1_vlm_agent/assets/blue_tote.usda"}
+        self.assertTrue(contains(item, box, config, None))
+        item.aabb_center[0] = .31
+        self.assertFalse(contains(item, box, config, None))
+
     def test_pose_and_heading_are_live_and_world_framed(self):
         body = SimpleNamespace(name="unit", get_position_orientation=Mock())
         body.get_position_orientation.return_value = ([1., 2., 0.], [0., 0., math.sqrt(.5), math.sqrt(.5)])
@@ -33,7 +43,7 @@ class SceneObservationTests(unittest.TestCase):
         states = SimpleNamespace(OnTop="on", Inside="inside", Touching="touching")
         objects = {}
         for key in scene.objects:
-            body = Mock(category="fixture", aabb_center=[0., 0., 0.])
+            body = Mock(category="fixture", aabb_center=[0., 0., 0.], aabb_extent=[1., 1., 1.])
             body.name = key
             body.get_position_orientation.return_value = ([0., 0., 0.], [0., 0., 0., 1.])
             body.get_linear_velocity.return_value = body.get_angular_velocity.return_value = [0., 0., 0.]
@@ -72,6 +82,14 @@ class CameraObservationTests(unittest.TestCase):
         sensor = Mock()
         sensor.get_obs.return_value = ({"rgb": value}, {})
         return sensor
+
+    def test_sign_confidence_and_occlusion(self):
+        for value, expected in (([20,195,15], "green"), ([195,10,10], "red"), ([40,40,40], "unknown")):
+            self.assertEqual(classify(np.full((240,320,3), value))[0], expected)
+        frame = np.full((240,320,3), [15,200,10])
+        frame[90:150,120:200] = 0
+        self.assertEqual(classify(frame)[0], "unknown")
+        self.assertEqual(classify(None)[0], "unknown")
 
     def test_profile_decides_mounts_without_a_head_or_wrist(self):
         sensor = self.camera(np.zeros((8, 8, 3), dtype=np.uint8))

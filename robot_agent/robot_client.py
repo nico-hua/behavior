@@ -245,7 +245,13 @@ class RobotClient:
             if args:
                 return _error("failed", "get_robot_pose accepts no arguments")
             try:
-                return {"status": "succeeded", "pose": self._json("/pose", self._deadline)}
+                pose = self._json("/pose", self._deadline)
+                if self._context.get("session") and pose.get("session") != self._context["session"]:
+                    return _error("failed", "Pose session mismatch")
+                if not isinstance(pose.get("position_m"), list) or len(pose["position_m"]) != 3:
+                    return _error("failed", "Pose position unavailable")
+                keys = ("position_m", "orientation_xyzw", "yaw_rad", "sample_id", "captured_at")
+                return {"status": "succeeded", "pose": {k: pose.get(k) for k in keys}}
             except _READ_ERRORS as exc:
                 return _error("failed", f"Pose unavailable: {exc}")
         deadline = min(self._deadline, time.monotonic() + self.action_timeout)

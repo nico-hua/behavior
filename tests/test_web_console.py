@@ -57,6 +57,8 @@ class ConsoleTests(unittest.TestCase):
 
     def test_scene_includes_initial_view_and_preserves_live_view(self):
         self.snapshot["viewer"] = {"status": "applied"}
+        # Exercise omitted fields independently of the camera in the default scene.
+        self.scene.stream.clear()
         self.scene.stream["camera_target"] = [.1, .2, .3]
         with self.client() as client:
             scene = client.get("/scene").json()

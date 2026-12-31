@@ -2,12 +2,13 @@
 from contextlib import asynccontextmanager
 import asyncio
 import re
+import time
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from pydantic import AliasChoices, Field
 
-from central_planner.models import Record, Text
+from central_planner.models import ID, Record, Text
 from .config import Stream, Vec3
 from .runtime import Runtime, make_workers
 from .sim.viewer import initial_view
@@ -18,6 +19,9 @@ from .web import install_console, require_same_origin
 class Submission(Record):
     task: Text = Field(validation_alias=AliasChoices("task", "instruction"))
     plan_only: bool = False
+    pair_id: ID | None = None
+    max_replans: int = Field(default=0, ge=0, le=3)
+    max_local_retries: int = Field(default=1, ge=0, le=5)
 
 
 class CameraView(Stream):
@@ -122,13 +126,15 @@ def create_app(scene, records, *, planner, config, sim_url="http://127.0.0.1:187
     @app.post("/tasks", status_code=202)
     async def submit(body: Submission, response: Response):
         """生成 DAG。plan_only=true 时只规划并归档。"""
+        received_ns = time.monotonic_ns()
         async with gate:
             busy()
             if not planner or not (config.configured or body.plan_only):
                 raise HTTPException(503, "请检查 PLANNER_* 与 VLM_* 配置")
             if not runtime.available(await state()):
                 raise HTTPException(409, "仿真或机器人忙碌，或存在未确认的动作，请检查 /health")
-            run = runtime.start(body.task, body.plan_only)
+            run = runtime.start(body.task, body.plan_only, received_ns=received_ns, pair_id=body.pair_id,
+                                max_replans=body.max_replans, max_local_retries=body.max_local_retries)
         response.headers["Location"] = "/tasks/" + run["id"]
         return {k: run[k] for k in ("id", "status", "plan_only", "started_at")}
 

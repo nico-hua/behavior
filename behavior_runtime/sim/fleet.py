@@ -1,5 +1,6 @@
 """One loopback API per world. HTTP threads only handle copies of published state."""
 import copy
+import math
 import re
 import threading
 import uuid
@@ -30,7 +31,7 @@ def _context(value, session):
 class FleetAPI(SkillAPI):
     """The parent slot handles scene-wide resets. Child slots never bind ports."""
 
-    def __init__(self, scene, session, port=18765):
+    def __init__(self, scene, session, port=18765, *, seed=40, variant="default"):
         super().__init__(port=port)
         self.scene, self.session = scene, session
         self.slots = {
@@ -42,8 +43,13 @@ class FleetAPI(SkillAPI):
         for slot in self.slots.values():
             slot._lock = self._lock
         self._scene = {"scene_id": scene.id, "session": session, "digest": scene.digest,
+                       "seed": seed, "variant": variant,
                        "objects": [], "robots": {}, "stream": {}, "tick": 0, "reset_count": 0}
         self.occupied = {}
+        self._station_xy = {}
+        self.mounted = {}
+        self._reserved = {}
+        self._generation = 0
         self._physical = {}
         self._task_owner = {}
 
@@ -64,6 +70,7 @@ class FleetAPI(SkillAPI):
             self._physical = {row["id"]: row for row in self._scene["objects"]}
             self.set_state(ready=True, state={**sample, "stream": stream, "reset_count": reset_count})
             for rid, slot in self.slots.items():
+                self._release_departed(rid, robots[rid].get("position_m"))
                 pose = {**sample, "id": rid, **robots[rid]}
                 slot.set_state(ready=True, state={**pose, "scene": self.scene.id},
                                pose=pose, images=images[rid])
@@ -123,7 +130,17 @@ class FleetAPI(SkillAPI):
                 raise Problem(409, "A robot is active")
             row = self._submit({}, operation="reset")
             self.invalidate()
+            self._generation += 1
+            self._scene.update(objects=[], robots={})
             self.occupied.clear()
+            self._station_xy.clear()
+            self._reserved.clear()
+            self._physical.clear()
+            for slot in self.slots.values():
+                slot._latest = None
+                slot._records.clear()
+                slot._cancel.clear()
+                slot._state.clear()
             return row
 
     def run_reset(self, reset):
@@ -160,6 +177,8 @@ class FleetAPI(SkillAPI):
         skill = profile["skills"][request["skill"]]
         fields = (key for key, param in skill["parameters"].items() if param["type"] == "object_ref")
         resources = {request[k] for k in fields if k in request}
+        resources.update(self.mounted.get(rid, ()))
+        resources.update(key for key, obj in self._physical.items() if obj.get("held_by") == rid)
         if request["skill"] == "pick":
             item = self._physical.get(request["target"], {})
             resources.update(item.get("on", []))
@@ -195,7 +214,9 @@ class FleetAPI(SkillAPI):
                 current = self._physical.get(request["target"], {}).get("on", ())
                 if surfaces is not None and not set(current).intersection(surfaces):
                     raise Problem(409, "Object is not on a reachable surface")
-            owner = (rid, context["run_id"], context["node_id"])
+            # Keep old task IDs bound to their original trial so a late retry
+            # can never append new physics records to a previous trial.
+            owner = (self._generation, rid, context["run_id"], context["node_id"])
             key = context["task_id"]
             if self._task_owner.get(key, owner) != owner:
                 raise Problem(409, "Task already belongs to a different assignment")
@@ -205,14 +226,14 @@ class FleetAPI(SkillAPI):
                     continue
                 if self.occupied.get(other) in needed:
                     raise Problem(409, "Station occupied by another robot")
-                if other_slot._active:
-                    active = other_slot._records[other_slot._active]["request"]
-                    if self._resources(other, active) & needed:
-                        raise Problem(409, "Resource in use by another robot")
+                if other_slot._active and self._reserved[other] & needed:
+                    raise Problem(409, "Resource in use by another robot")
             if any(obj["id"] in needed and obj.get("held_by") not in (None, rid)
                    for obj in self._physical.values()):
                 raise Problem(409, "Object held by another robot")
             row = slot._submit(request)
+            # Keep the source surface reserved even after the object lifts.
+            self._reserved[rid] = needed
             self._task_owner[key] = owner
             return row
 
@@ -226,7 +247,13 @@ class FleetAPI(SkillAPI):
             row.update(status="running", started_at=_utc())
             return copy.deepcopy(row)
 
-    def finish(self, rid, row, *, objects=None):
+    def _release_departed(self, rid, position):
+        if (position is not None and rid in self._station_xy
+                and math.dist(position[:2], self._station_xy[rid]) > .2):
+            self._station_xy.pop(rid)
+            self.occupied.pop(rid, None)
+
+    def finish(self, rid, row, *, objects=None, position=None):
         with self._lock:
             slot = self.slots[rid]
             if slot._active != row["id"]:
@@ -234,9 +261,16 @@ class FleetAPI(SkillAPI):
             if objects is not None:
                 # Refresh ownership before releasing the slot, even between camera frames.
                 self._physical = objects
-            if row["status"] == "succeeded" and row["request"]["skill"] == "navigate":
+            if position is None:
+                position = self._scene["robots"].get(rid, {}).get("position_m")
+            self._release_departed(rid, position)
+            if (row["status"] == "succeeded" and row["request"]["skill"] in ("navigate", "dock", "transport")
+                    and "target" in row["request"]):
                 self.occupied[rid] = row["request"]["target"]
+                if position is not None:
+                    self._station_xy[rid] = tuple(map(float, position[:2]))
             slot._records[slot._active] = _json_copy(row)
+            self._reserved.pop(rid, None)
             slot._active = None
 
     def close(self):

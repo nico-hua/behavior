@@ -9,18 +9,10 @@ from scipy.spatial.transform import Rotation
 from omnigibson.controllers.controller_base import IsGraspingState
 from omnigibson.object_states import OnTop, Touching
 
-from .motion import R1Arm, carton_grasp_yaw, inside_box, tilt_deg
+from .motion import R1Arm, carton_grasp_yaw, free_slot, inside_box, relative_to_box, tilt_deg
 
 
 ARMS = ("left", "right")
-# Source, operating arm, packing X in metres relative to the tote centre.
-ORDER = {
-    "water_bottle": ("water_pad", "left", -.143),
-    "cookie_box": ("food_pad", "right", 0.),
-    "can": ("drink_pad", "left", .143),
-}
-TOTE = "blue_tote"
-SHIP = "shipping_table"
 DOWN = Rotation.from_euler("z", -math.pi / 2).as_matrix() @ np.diag([1., -1., -1.])
 
 
@@ -47,7 +39,12 @@ class R1Adapter:
         self.robot_id = robot.name
         self.scene = scene
         self.objects = {k: env.scene.object_registry("name", k) for k in scene.objects}
-        self.box = self.objects[TOTE]
+        workspace = scene.robots[self.robot_id]["workspace"]
+        self.surfaces = workspace["reachable_surfaces"]
+        self.tote = workspace["bindings"]["container"]
+        self.box = self.objects[self.tote]
+        self.items = [key for key in scene.by_role("graspable") if key != self.tote]
+        self.cargo = frozenset()
         self.freq = scene.layout["environment"]["action_frequency"]
         self.ik = {a: R1Arm(robot.urdf_path, a) for a in ARMS}
         self.ctrl = robot.controller_action_idx
@@ -79,16 +76,16 @@ class R1Adapter:
     def contains(self, obj, container):
         if container is not self.box:
             return None
-        return obj.name in ORDER and inside_box(vec(obj.aabb_center), vec(obj.aabb_extent) / 2, *pose(self.box))
+        return obj is not container and inside_box(vec(obj.aabb_center), vec(obj.aabb_extent) / 2, *pose(self.box))
 
     def packed(self):
-        return [k for k in ORDER if self.contains(self.objects[k], self.box)]
+        return [k for k in self.items if self.contains(self.objects[k], self.box)]
 
     def status(self):
-        hands = {a: next((k for k in (*ORDER, TOTE) if self.hand_holds(a, self.objects[k])), None)
+        hands = {a: next((k for k in (*self.items, self.tote) if self.hand_holds(a, self.objects[k])), None)
                  for a in ARMS}
         return {**hands, "stage": self.stage, "packed": self.packed(),
-                "holding_both": all(name == TOTE for name in hands.values())}
+                "holding_both": all(name == self.tote for name in hands.values())}
 
     def command(self):
         cmd = torch.zeros(self.robot.action_dim, dtype=torch.float32)
@@ -105,10 +102,10 @@ class R1Adapter:
         return self.command()
 
     def capture_controls(self):
-        return deepcopy((self.q, self.trunk, self.grip, self.stage))
+        return deepcopy((self.q, self.trunk, self.grip, self.stage, self.cargo))
 
     def restore_controls(self, state):
-        self.q, self.trunk, self.grip, self.stage = deepcopy(state)
+        self.q, self.trunk, self.grip, self.stage, self.cargo = deepcopy(state)
         self.velocity.fill(0.)
 
     def controls_idle(self):
@@ -128,15 +125,15 @@ class R1Adapter:
     def guard(self, load):
         if load is None:
             return
-        if load == TOTE:
+        if load == self.tote:
             if not all(self.hand_holds(a, self.box) for a in ARMS):
                 raise RuntimeError("Lost a tote grip; motion stopped")
-            if self.packed() != list(ORDER) or tilt_deg(pose(self.box)[1]) > 8:
+            if frozenset(self.packed()) != self.cargo or tilt_deg(pose(self.box)[1]) > 8:
                 raise RuntimeError("Tote tilted or lost cargo; motion stopped")
             span = self.tip("left") - self.tip("right")
             if np.linalg.norm(span - [.548, 0., 0.]) > .022:
                 raise RuntimeError("Wrist separation or height exceeded tolerance")
-        elif not self.hand_holds(ORDER[load][1], self.objects[load]):
+        elif not self.holding(self.objects[load]):
             raise RuntimeError(f"Lost grip on {load}")
 
     def wait(self, ticks, load=None):
@@ -150,8 +147,8 @@ class R1Adapter:
         if not (-1.85 <= target[0] <= 1.65 and -.060 <= target[1] <= .35):
             raise ValueError("Requested base position is outside the packing lane")
         self.phase = "transport" if load else "align_station"
-        vmax = .135 if load == TOTE else .32
-        accel = (.25 if load == TOTE else .55) / self.freq
+        vmax = .135 if load == self.tote else .32
+        accel = (.25 if load == self.tote else .55) / self.freq
         try:
             for _ in range(18 * self.freq):
                 self.guard(load)
@@ -240,22 +237,31 @@ class R1Adapter:
         if any(self.hand_holds(a) for a in arms):
             raise RuntimeError("Grip was not released")
 
+    def support(self, obj):
+        return next((k for k in self.surfaces if supported(obj, self.objects[k])), None)
+
     def pick(self, name):
-        if self.holding() or name not in ORDER or self.stage != "empty_hands":
-            raise ValueError("Pick requires empty hands and a packing item")
-        expected = list(ORDER)[:list(ORDER).index(name)]
-        if self.packed() != expected:
-            raise ValueError("Check packing order and existing contents")
-        source, arm, _ = ORDER[name]
+        if self.holding() or name not in self.items or self.stage != "empty_hands":
+            raise ValueError("Pick requires empty hands and a graspable item")
         obj = self.objects[name]
-        if not supported(obj, self.objects[source]):
-            raise ValueError(f"{name} is not ready at {source}")
+        if self.support(obj) is None:
+            raise ValueError(f"{name} is not on a reachable surface")
+        dims = self.scene.objects[name]["simulation"].get("bounding_box")
         yaw = 0.
-        if name == "cookie_box":
-            yaw = carton_grasp_yaw(pose(obj)[1], self.scene.objects[name]["simulation"]["bounding_box"])
+        if dims and dims[0] != dims[1]:
+            yaw = carton_grasp_yaw(pose(obj)[1], dims)
         elif float(obj.aabb_extent[0]) > .089:
             raise ValueError(f"{name} exceeds the gripper aperture")
-        lateral = .25 if arm == "left" else -.25
+        # Both wrists use the same top-down pose. Favour the calibrated right
+        # wrist for a rotated rectangular grasp, otherwise minimise base travel.
+        x = float(obj.aabb_center[0])
+        offsets = {"left": .25, "right": -.25}
+        options = [a for a in ARMS if -1.85 <= x - offsets[a] <= 1.65]
+        if not options:
+            raise ValueError("Object outside the calibrated lane")
+        base_x = self.base_pose()[0][0]
+        arm = min(options, key=lambda a: (bool(yaw) and a != "right", abs(x - offsets[a] - base_x)))
+        lateral = offsets[arm]
         yield from self.drive(vec(obj.aabb_center)[:2] - [lateral, -.585])
         tip = vec(obj.aabb_center)
         tip[2] = float(obj.aabb[1][2]) - .030
@@ -270,15 +276,24 @@ class R1Adapter:
             yield from self.turn_wrist(arm, -yaw, name)
 
     def pack(self, name, target):
-        if target != TOTE or name not in ORDER:
-            raise ValueError("Place an order item in the blue tote")
-        _, arm, slot = ORDER[name]
+        if target != self.tote or name not in self.items:
+            raise ValueError("Invalid item or incompatible container")
+        obj = self.objects[name]
         self.guard(name)
+        arm = next(a for a in ARMS if self.hand_holds(a, obj))
         lateral = .25 if arm == "left" else -.25
         origin, quat = pose(self.box)
+        if self.support(self.box) is None or abs(Rotation.from_quat(quat).as_euler("xyz")[2]) > .05:
+            raise ValueError("Tote outside calibrated placement pose")
+        occupied = []
+        for key in self.packed():
+            if key != name:
+                other = self.objects[key]
+                x = relative_to_box(vec(other.aabb_center), origin, quat)[0]
+                occupied.append((x, float(other.aabb_extent[0]) / 2))
+        slot = free_slot(vec(obj.aabb_extent) / 2, occupied)
         goal = origin + Rotation.from_quat(quat).apply([slot, 0, 0])
         yield from self.drive(goal[:2] - [lateral, -.585], name)
-        obj = self.objects[name]
         drop = self.tip(arm) + goal - vec(obj.aabb_center)
         # Tote floor Z is -68 mm from its origin. Release 7 mm above it.
         drop[2] += .5 * float(obj.aabb_extent[2]) - .061
@@ -291,10 +306,11 @@ class R1Adapter:
             raise RuntimeError(f"{name} did not settle in the tote")
 
     def grasp_tote(self, name):
-        if name != TOTE or self.stage != "empty_hands" or self.holding():
+        if name != self.tote or self.stage != "empty_hands" or self.holding():
             raise ValueError("Both hands must be empty before gripping the tote")
-        if self.packed() != list(ORDER) or not supported(self.box, self.objects["packing_table"]):
-            raise RuntimeError("Incomplete order or tote not on packing table")
+        if self.support(self.box) is None:
+            raise RuntimeError("Tote is not on a reachable surface")
+        self.cargo = frozenset(self.packed())
         origin, quat = pose(self.box)
         if abs(Rotation.from_quat(quat).as_euler("xyz")[2]) > .05:
             raise RuntimeError("Tote yaw outside calibrated grasp window")
@@ -302,7 +318,7 @@ class R1Adapter:
         goals = self.rim_targets()
         yield from self.move({a: np.r_[p[:2], .869] for a, p in goals.items()}, "above_rims")
         yield from self.move(goals, "straddle_rims")
-        yield from self.clamp(ARMS, TOTE)
+        yield from self.clamp(ARMS, self.tote)
         self.stage = "grasped"
 
     def rim_targets(self):
@@ -313,32 +329,46 @@ class R1Adapter:
     def raise_tote(self):
         if self.stage != "grasped":
             raise ValueError("Grasp before lifting")
-        self.guard(TOTE)
+        self.guard(self.tote)
         start = pose(self.box)[0][2]
-        yield from self.move({a: self.tip(a) + [0., 0., .090] for a in ARMS}, "raise_tote", TOTE, .08)
+        yield from self.move({a: self.tip(a) + [0., 0., .090] for a in ARMS}, "raise_tote", self.tote, .08)
         if pose(self.box)[0][2] < start + .074:
             raise RuntimeError("Tote did not lift clear of the table")
         self.stage = "lifted"
 
+    def destination(self, target):
+        if target not in self.surfaces:
+            raise ValueError("Surface outside calibrated workspace")
+        surface = self.objects[target]
+        if any(vec(surface.aabb_extent)[:2] < vec(self.box.aabb_extent)[:2]):
+            raise ValueError("Insufficient surface for tote")
+        if any(supported(self.objects[k], surface) for k in self.items if k not in self.cargo):
+            raise ValueError("Tote destination occupied")
+        return surface
+
     def transport(self, target):
-        if target != SHIP or self.stage != "lifted":
-            raise ValueError("Transport requires a lifted tote and shipping table")
-        self.guard(TOTE)
-        offset = vec(self.objects[target].aabb_center)[:2] - pose(self.box)[0][:2]
-        yield from self.drive(self.base_pose()[0][:2] + offset, TOTE)
+        if self.stage not in ("lifted", "at_destination"):
+            raise ValueError("Transport requires a lifted tote")
+        self.guard(self.tote)
+        surface = self.destination(target)
+        offset = vec(surface.aabb_center)[:2] - pose(self.box)[0][:2]
+        yield from self.drive(self.base_pose()[0][:2] + offset, self.tote)
         self.stage = "at_destination"
 
     def lower_tote(self, name, target):
-        if name != TOTE or target != SHIP or self.stage != "at_destination":
-            raise ValueError("Move the loaded tote over the shipping table before lowering")
-        self.guard(TOTE)
-        surface = self.objects[target]
+        if name != self.tote or self.stage not in ("lifted", "at_destination"):
+            raise ValueError("Lowering requires a lifted tote")
+        self.guard(self.tote)
+        surface = self.destination(target)
+        if np.linalg.norm(vec(surface.aabb_center)[:2] - pose(self.box)[0][:2]) > .025:
+            raise ValueError("Tote not over requested surface")
         dz = float(surface.aabb[1][2]) + .006 - float(self.box.aabb[0][2])
-        yield from self.move({a: self.tip(a) + [0., 0., dz] for a in ARMS}, "lower_tote", TOTE, .07)
+        yield from self.move({a: self.tip(a) + [0., 0., dz] for a in ARMS}, "lower_tote", self.tote, .07)
         yield from self.release(ARMS)
         yield from self.move({a: np.r_[self.tip(a)[:2], .869] for a in ARMS}, "clear_tote")
-        if self.packed() != list(ORDER) or not supported(self.box, surface):
-            raise RuntimeError("Tote or cargo misplaced at shipping table")
+        if frozenset(self.packed()) != self.cargo or not supported(self.box, surface):
+            raise RuntimeError(f"Tote or cargo misplaced at {target}")
+        self.cargo = frozenset()
         self.stage = "empty_hands"
 
     def execute_skill(self, skill, arguments):

@@ -23,7 +23,23 @@ from .sim.streaming_config import enable_streaming, prepare_streaming
 from .sim.world import JointSimulation, append_record
 
 
-def run(scene, directory, api, running, og):
+def seed_simulation(seed):
+    import numpy as np
+    import torch
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def apply_variant(adapters, variant):
+    handlers = [a.set_variant for a in adapters.values() if hasattr(a, "set_variant")]
+    if not handlers and variant != "default":
+        raise ValueError("The selected scene has no handler for variant " + variant)
+    for handler in handlers:
+        handler(variant)
+
+
+def run(scene, directory, api, running, og, *, seed=40, variant="default"):
     from .sim.environment import WorkstationEnvironment
     from .sim.camera_observation import RobotCameras
 
@@ -39,8 +55,11 @@ def run(scene, directory, api, running, og):
         profile = scene.profiles[robot["type"]]
         plugin = load_plugin(profile["implementation"]["controller"])
         adapters[rid] = plugin.create_adapter(env, bodies[rid], scene)
+        if getattr(adapters[rid], "tray", None) is not None:
+            api.mounted[rid] = {adapters[rid].tray.name}
         cameras[rid] = RobotCameras(bodies[rid], profile["cameras"])
 
+    apply_variant(adapters, variant)
     world = JointSimulation(env, adapters, api, directory, lambda: world_objects(scene, objects, adapters),
                             frequency=frequency)
     for _ in range(35):
@@ -74,15 +93,14 @@ def run(scene, directory, api, running, og):
     def reset():
         nonlocal resets, usable
         usable = False
-        entry = {"session": directory.name, "time": _utc()}
+        entry = {"session": directory.name, "time": _utc(), "seed": seed, "variant": variant}
         try:
-            result = initial.restore()
+            seed_simulation(seed)
+            result = initial.restore(after_load=partial(apply_variant, adapters, variant))
             entry["restoration"] = result
             if result["success"]:
                 resets += 1
-                for adapter in adapters.values():
-                    if hasattr(adapter, "on_reset"):
-                        adapter.on_reset(resets)
+                seed_simulation(seed)
                 publish()
                 usable = True
             return {**entry, "reset_count": resets, "success": result["success"]}
@@ -92,6 +110,7 @@ def run(scene, directory, api, running, og):
         finally:
             append_record(directory / "reset_events.jsonl", {**entry, "reset_count": resets})
 
+    seed_simulation(seed)
     publish()
     write_json(directory / "initial_state.json", api.scene_state())
     print("SIMULATION_READY", directory, json.dumps(stream), flush=True)
@@ -120,7 +139,11 @@ def main():
     parser.add_argument("--scene", type=Path, default=DEFAULT_SCENE)
     parser.add_argument("--session", type=Path, required=True)
     parser.add_argument("--port", type=int, default=18765)
+    parser.add_argument("--seed", type=int, default=40)
+    parser.add_argument("--variant", choices=("default", "green", "red", "gray"), default="default")
     args = parser.parse_args()
+    if not 0 <= args.seed < 2**32:
+        parser.error("--seed must be in [0, 4294967295]")
     scene = load_scene(args.scene)
     directory = args.session.resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -129,16 +152,13 @@ def main():
     running.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: running.clear())
-    api = FleetAPI(scene, directory.name, args.port)
+    api = FleetAPI(scene, directory.name, args.port, seed=args.seed, variant=args.variant)
     api.start()
     og = None
     try:
         prepare_streaming()
-        import numpy as np
         import torch
-        random.seed(40)
-        np.random.seed(40)
-        torch.manual_seed(40)
+        seed_simulation(args.seed)
         torch.cuda.set_device(int(os.getenv("OMNIGIBSON_GPU_ID", "0")))
         import omnigibson as og
         from omnigibson.macros import gm
@@ -146,7 +166,7 @@ def main():
         gm.USE_GPU_DYNAMICS = False
         gm.ENABLE_OBJECT_STATES = True
         gm.RENDER_VIEWER_CAMERA = True
-        run(scene, directory, api, running, og)
+        run(scene, directory, api, running, og, seed=args.seed, variant=args.variant)
     except Exception:
         # Isaac Sim can terminate the interpreter in shutdown() before Python
         # prints the uncaught exception. Preserve the cause in console.log.

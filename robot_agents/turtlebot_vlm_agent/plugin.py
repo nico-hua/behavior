@@ -13,5 +13,6 @@ PLUGIN = RobotPlugin(
     tools={"navigate": NAVIGATE, "rotate_base": ToolSpec({"angle_deg": "number"}),
            "inspect_sign": ToolSpec(), "return_home": ToolSpec()},
     create_adapter=create_adapter,
+    binding_roles={"inspection_station": "navigation_station", "sign": "observable"},
     feedback_fields=("sign", "reading", "sample_step", "confidence", "parked"),
 )

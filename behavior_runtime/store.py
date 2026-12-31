@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import time
 from threading import RLock
 from uuid import uuid4
 
@@ -79,11 +80,15 @@ class Store:
     def directory(self, uid):
         return self.root / "runs" / uid
 
-    def create(self, instruction, plan_only):
+    def create(self, instruction, plan_only, *, received_ns=None, pair_id=None,
+               max_replans=0, max_local_retries=1):
         uid = uuid4().hex
         run = dict(id=uid, instruction=instruction, plan_only=plan_only, session=None, plan=None,
                    status="planning", started_at=now(), ended_at=None, tasks={}, error=None, summary={},
-                   model_usage=None)
+                   model_usage=None, method="A", pair_id=pair_id, previous_tasks=[],
+                   timing={"t0_ns": received_ns or time.monotonic_ns(), "t1_ns": None, "t2_ns": None},
+                   budget={"max_replans": max_replans, "max_local_retries": max_local_retries},
+                   plans=[], recoveries=[], plan_version=None)
         folder = self.directory(uid)
         (folder / "planning").mkdir(parents=True)
         (folder / "tasks").mkdir()
@@ -96,7 +101,8 @@ class Store:
         with self.lock, self.db:
             self.db.execute("INSERT OR IGNORE INTO sessions(id,scene,digest) VALUES(?,?,?)",
                             (session, scene.id, scene.digest))
-        run.update(session=session, scene_id=scene.id, digest=scene.digest)
+        run.update(session=session, scene_id=scene.id, digest=scene.digest, seed=snapshot.get("seed"),
+                   variant=snapshot.get("variant"), reset_count=snapshot.get("reset_count"))
         folder = self.directory(run["id"])
         write_json(folder / "scene_snapshot.json", self.clean(snapshot))
         write_json(folder / "resolved_config.json", scene.resolved())
@@ -160,7 +166,7 @@ class Store:
         return [{key: run.get(key) for key in fields} for run in runs]
 
     def emit(self, uid, event, task_id=None, robot_id=None):
-        data = self.clean({**event, "at": now(), "run_id": uid, "task_id": task_id, "robot_id": robot_id})
+        data = self.clean({**event, "at": now(), "monotonic_ns": time.monotonic_ns(), "run_id": uid, "task_id": task_id, "robot_id": robot_id})
         line = json.dumps(data, ensure_ascii=False, allow_nan=False)
         with self.lock, self.db:
             self.db.execute("INSERT INTO events(run_id,task_id,data) VALUES(?,?,?)", (uid, task_id, line))

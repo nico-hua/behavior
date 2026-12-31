@@ -7,6 +7,8 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
+from behavior_runtime.sim.geometry import inside_box
+
 
 class R1Arm:
     """Pose and axis conventions are relative to torso_link4, not the floor."""
@@ -60,16 +62,19 @@ def relative_to_box(point, origin, quaternion):
     return Rotation.from_quat(quaternion).inv().apply(np.asarray(point) - origin)
 
 
-def inside_box(center, half_size, origin, quaternion):
-    """Check the measured footprint against the inner faces of blue_tote.usda.
+def free_slot(half, occupied):
+    """Find a free centreline grasp pose, reserving space for opening the fingers.
 
-    The water bottle can protrude above the rim. The center must remain below
-    the lip and the base cannot pass through the floor.
+    Each obstacle is its measured local X and half width. The three wrist poses
+    are calibrated against the rim of the fitted tote, independent of contents.
     """
-    x, y, z = relative_to_box(center, origin, quaternion)
-    dx, dy, dz = half_size
-    return bool(abs(x) + dx <= .270 and abs(y) + dy <= .120 and
-                -.076 <= z - dz and z < .080)
+    dx, dy, dz = half
+    if not (0 < dx <= .045 and 0 < dy <= .11 and 0 < dz < .14):
+        raise ValueError("Insufficient clearance for object in tote")
+    for x in (0., -.143, .143):
+        if all(abs(x - center) > dx + width + .035 for center, width in occupied):
+            return x
+    raise ValueError("No free wrist clearance in tote")
 
 
 def tilt_deg(quat):

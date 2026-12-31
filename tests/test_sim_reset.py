@@ -93,6 +93,7 @@ class FleetResetTests(unittest.TestCase):
                 a.robot.state["joint"][0] = .1
                 a.targets["joints"][0] = .1
                 a.phase, a.current_skill, a.current_skill_id = "closing", "pick", "old"
+                a.step_count = 1234
             self.arm._ag_obj_constraints["0"] = "sticky"
             self.arm._ag_obj_in_hand["0"] = "item"
             result = reset.restore()
@@ -103,6 +104,7 @@ class FleetResetTests(unittest.TestCase):
             for a in self.adapters.values():
                 self.assertEqual(a.robot.state, {"xyz": [0., 0., 0.], "joint": [.5]})
                 self.assertEqual(a.targets, {"joints": [.5]})
+                self.assertEqual(a.step_count, 0)
                 self.assertEqual((a.phase, a.current_skill, a.current_skill_id), (None, None, None))
 
     def test_settled_pose_and_relation_are_verified_before_allowing_reuse(self):
@@ -133,3 +135,25 @@ class FleetResetTests(unittest.TestCase):
         self.objects[0]["on"].clear()
         with self.assertRaisesRegex(ValueError, "item.on.desk"):
             FleetReset(self.world, self.scene)
+
+    def test_reset_verifies_unexpected_contact_and_restores_variant_before_settling(self):
+        self.objects[0].update(inside=[], held_by=None)
+        reset = FleetReset(self.world, self.scene)
+        self.objects[0]["inside"] = ["another_container"]
+        self.objects[0]["held_by"] = "fixed"
+        applied = Mock()
+        self.world.idle.side_effect = lambda: applied.assert_called_once_with()
+        result = reset.restore(after_load=applied)
+        self.assertFalse(result["success"])
+        self.assertCountEqual(result["checkpoints"][0]["failed_checks"], ["item.inside", "item.held_by"])
+
+    def test_variant_is_explicit_and_repeatable(self):
+        from behavior_runtime.simulation import apply_variant
+        apply_variant(self.adapters, "default")
+        with self.assertRaises(ValueError):
+            apply_variant(self.adapters, "red")
+        self.adapters["fixed"].set_variant = Mock()
+        for _ in range(3):
+            apply_variant(self.adapters, "gray")
+        self.assertEqual([c.args for c in self.adapters["fixed"].set_variant.call_args_list],
+                         [("gray",)] * 3)

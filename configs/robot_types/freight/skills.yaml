@@ -1,7 +1,7 @@
 robot_type: freight
 limitations:
-  - 只能沿已标定的直线通道在装货站和卸货站间行驶。不可抓取、放置或转交夹持中的物品。
-  - 装卸时必须对接停稳。载货只能使用 transport，空载返回使用 return_home。
+  - 沿标定直线车道前后行驶，无机械臂。
+  - 货盘可承载一件货物，行驶中检测支撑、偏移和倾角。
 skills:
   observe:
     description: 读取最新的前方 RGB 画面。相机不覆盖身后的载货盘。
@@ -16,7 +16,7 @@ skills:
     parameters: {}
     read_only: true
   dock:
-    description: 空载驶入指定站并核验停车精度。已经停在工位时仍需执行此动作确认对接。
+    description: 空载驶入指定站并核验停车精度。
     parameters:
       target: {type: object_ref, role: navigation_station, required: true, description: 对接站 ID}
   undock:
@@ -27,9 +27,9 @@ skills:
     parameters:
       target: {type: object_ref, role: navigation_station, required: true, description: 沿线站点 ID}
   transport:
-    description: 从装货站带货出发，连续检查货物支撑与倾角，在卸货站停稳。包含离站和对接。
+    description: 载有一件货物时沿车道行驶至指定站，对接停车。
     parameters:
-      target: {type: object_ref, role: navigation_station, required: true, description: 卸货站 ID}
+      target: {type: object_ref, role: navigation_station, required: true, description: 车道工位 ID}
   return_home:
-    description: 仅在卸货完成、操作区无人占用时空载返回装货站并对接停稳。
+    description: 空载驶回初始位置并停车。
     parameters: {}

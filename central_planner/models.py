@@ -1,4 +1,4 @@
-"""Task graph, placement goals and strict shared API field types."""
+"""Subtask graph and strict shared API field types."""
 from graphlib import CycleError, TopologicalSorter
 from typing import Annotated
 
@@ -13,18 +13,11 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
-class Placement(Record):
-    """Physical postcondition for a node that delivers an object onto a surface."""
-    object: ID
-    target: ID
-
-
 class Node(Record):
     id: ID
     robot_id: ID
     description: Text
     depends_on: list[ID] = Field(default_factory=list)
-    placement: Placement | None = None
 
 
 class Plan(Record):

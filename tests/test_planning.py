@@ -75,6 +75,20 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.records[1][0], "model_response")
         self.assertNotIn("local-secret", str(self.records))
 
+    async def test_object_mentions_never_block_or_rewrite_a_valid_dag(self):
+        self.context["scene"]["objects"] = [
+            {"name":"高架", "id":"shelf"}, {"name":"高架背板", "id":"back"},
+            {"name":"水瓶", "id":"bottle"}, {"name":"水瓶", "id":"other_bottle"}]
+        good = "查看高架背板（back）、高架（shelf）和水瓶(bottle)，汇报水瓶（bottle）的位置。"
+        plan = await self.generate({"tasks":[dict(node("x"), description=good)]})
+        self.assertEqual(plan.tasks[0].description, good)
+        for text in ("观察高架", "观察 bottle", "观察高架（back）", "观察水瓶（missing）", "查看水瓶（bottle）后移动水瓶",
+                     "观察高架（shelf）上的水瓶", "观察不存在的物件（missing_id）"):
+            with self.subTest(text=text):
+                draft = {"tasks": [dict(node("x"), description=text)]}
+                plan = await self.generate(draft)
+                self.assertEqual(plan.model_dump(), draft)
+
     async def test_invalid_model_output_is_archived_then_rejected(self):
         for data, finish in (({"tasks": [node("a", "r2")]}, "stop"),
                              ({"tasks": [node("a")]}, "length"), ("not json", "stop")):

@@ -13,7 +13,7 @@ const statuses = new Map(Object.entries({
   pending: ["等待", "neutral"], running: ["执行中", "active"], succeeded: ["成功", "ok"],
   planned: ["仅规划", "ok"], failed: ["失败", "bad"], timed_out: ["超时", "bad"],
   skipped: ["跳过", "neutral"], cancelled: ["已取消", "neutral"], interrupted: ["中断", "warn"],
-  unknown: ["待确认", "warn"], indeterminate: ["待确认", "warn"], incomplete: ["未完成", "warn"],
+  not_applicable: ["条件不符", "neutral"], unconfirmed: ["证据不足", "warn"], unknown: ["动作未确认", "warn"], indeterminate: ["待确认", "warn"], incomplete: ["未完成", "warn"],
 }));
 
 function element(tag, className, text) {
@@ -70,10 +70,10 @@ function describe(event, args) {
     case "task_report":
       title = "机器人上报";
       note = args?.failure_reason || args?.summary;
-      [status, tone] = args?.success ? ["成功", "ok"] : ["失败", "bad"];
+      [status, tone] = statuses.get(args?.status) || (args?.success ? ["成功", "ok"] : ["失败", "bad"]);
       break;
     case "placement_check":
-      title = "放置校验" + (event.placement?.target ? " · " + event.placement.target : "");
+      title = "放置校验";
       [status, tone] = event.success ? ["通过", "ok"] : ["未通过", "bad"];
       break;
   }

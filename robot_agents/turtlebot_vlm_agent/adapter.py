@@ -12,11 +12,16 @@ class TurtleBotAdapter:
     def __init__(self, env, robot, scene):
         self.robot, self.robot_id = robot, robot.name
         self.home = scene.robots[self.robot_id]["position"][:2]
-        station = scene.objects["sign_station"]
+        bindings = scene.robots[self.robot_id]["workspace"]["bindings"]
+        self.station_id = bindings["inspection_station"]
+        station = scene.objects[self.station_id]
+        self.station_yaw = math.radians(station["approach"].get("yaw_deg", 0.))
         self.station = [x + dx for x, dx in zip(station["simulation"]["position"], station["approach"]["offset_xy"])]
-        self.sign = env.scene.object_registry("name", "access_sign")
+        self.sign_id = bindings["sign"]
+        self.sign = env.scene.object_registry("name", self.sign_id)
+        self.initial_color = scene.objects[self.sign_id]["simulation"]["rgba"][:3]
         self.sensor = robot.sensors[f"{robot.name}:eyes:Camera:0"]
-        self.step_count = self.round = 0
+        self.step_count = 0
         self.phase = self.current_skill = self.current_skill_id = None
         self.speed = self.angular = 0.
         self.reading, self.sample = "unknown", None
@@ -28,10 +33,18 @@ class TurtleBotAdapter:
         self.speed = self.angular = 0.
         self.reading, self.sample = "unknown", None
 
-    def on_reset(self, count):
-        # Repeatable test fixture. The classifier has no access to this value.
-        colors = ([.015, .9, .015], [.9, .015, .015], [.32, .32, .32])
-        next(iter(self.sign.root_link.visual_meshes.values())).color = colors[count % len(colors)]
+    def set_variant(self, variant: str):
+        """Set the experiment fixture. Only camera pixels reach the classifier."""
+        colors = {"default": self.initial_color, "green": [.015, .9, .015],
+                  "red": [.9, .015, .015], "gray": [.32, .32, .32]}
+        if variant not in colors:
+            raise ValueError(f"Unknown sign variant: {variant}")
+        if self.sign is None:
+            if variant != "default":
+                raise ValueError("No sign for requested variant")
+            return
+        next(iter(self.sign.root_link.visual_meshes.values())).color = colors[variant]
+        self.reading, self.sample = "unknown", None
 
     def holding(self, obj=None):
         return False
@@ -73,7 +86,7 @@ class TurtleBotAdapter:
             yield self.command(0., math.copysign(min(.9, max(.17, 3*abs(error))), error))
         raise RuntimeError("TurtleBot 未能对齐巡检位")
 
-    def drive(self, point):
+    def drive(self, point, yaw_goal=0.):
         for _ in range(300):
             pos, yaw = self.base_pose()
             dx, dy = point[0] - pos[0], point[1] - pos[1]
@@ -88,7 +101,7 @@ class TurtleBotAdapter:
             yield self.command(-v if reverse else v, max(-.85, min(.85, 2.5*err)))
         else:
             raise RuntimeError("巡检车未能驶到目标位置")
-        yield from self.turn(0.)
+        yield from self.turn(yaw_goal)
         for _ in range(9):
             yield self.command()
         if math.dist(self.base_pose()[0][:2], point) > .06:
@@ -97,10 +110,10 @@ class TurtleBotAdapter:
     def execute_skill(self, skill, arguments):
         self.phase = skill
         if skill == "navigate":
-            if arguments["target"] != "sign_station":
-                raise ValueError("只能巡检 sign_station")
+            if arguments["target"] != self.station_id:
+                raise ValueError("目标超出标定巡检通道")
             self.reading, self.sample = "unknown", None
-            yield from self.drive(self.station)
+            yield from self.drive(self.station, self.station_yaw)
         elif skill == "rotate_base":
             yield from self.turn(self.base_pose()[1] + math.radians(arguments["angle_deg"]))
             yield self.command()
@@ -109,7 +122,7 @@ class TurtleBotAdapter:
         elif skill == "inspect_sign":
             from behavior_runtime.sim.camera_observation import rgb_frame
             pos, yaw = self.base_pose()
-            if math.dist(pos[:2], self.station) > .06 or abs(yaw) > .07:
+            if math.dist(pos[:2], self.station) > .06 or abs(wrap(yaw - self.station_yaw)) > .07:
                 raise ValueError("巡检点或朝向不正确")
             self.reading, self.sample = "unknown", None
             samples = []
@@ -123,7 +136,7 @@ class TurtleBotAdapter:
             if len({s[0] for s in samples}) == 1:
                 self.reading = samples[0][0]
             self.sample = self.step_count
-            return {**self.public_state(), "sign": "access_sign", "confidence": min(s[1] for s in samples)}
+            return {**self.public_state(), "sign": self.sign_id, "confidence": min(s[1] for s in samples)}
         else:
             raise ValueError(skill)
-        return self.public_state()
+        return {"parked": self.public_state()["parked"]}

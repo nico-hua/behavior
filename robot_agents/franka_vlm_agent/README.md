@@ -1,6 +1,6 @@
 # Franka Panda VLM Agent · 固定臂交接
 
-Franka 从高架侧面取物，直立放到交接桌、备料台或 Freight 的货盘上。下游机器人需要等它松爪并撤臂后才能进入操作区。
+Franka Panda 是固定安装的七轴单臂，可侧抓物品并在可达台面之间移动。
 
 <p align="center">
   <img src="../../docs/assets/robots/FrankaPanda.png" width="300" alt="白色 Franka Panda 七轴固定机械臂，深灰色关节外壳，末端为平行双指夹爪">
@@ -28,25 +28,15 @@ Panda 的白色臂段由深灰色关节连接，末端装有平行双指夹爪�
 | `get_gripper_state()` | 查询夹持物 `held_object`、张爪状态 `gripper_open` 和撤臂状态 `retracted`。 |
 | `look_at(target)` | 空爪时移动机械臂，将腕部相机对准可达台面。`target` 填台面 ID。 |
 | `pick(target)` | 从可达台面侧抓单件物品。控制器对齐、夹紧、抬升并退出取物区，随后核对 `held_object`。 |
-| `place_on(object, target)` | 直立放下手中物品，释放、检查台面支撑并自动撤臂。成功时返回 `placed_on` 和 `retracted`。 |
-| `retract()` | 空爪时退回待机姿态。放置后已自动撤离就无需再调用。 |
+| `place_on(object, target)` | 放下并释放物体，夹爪局部后退 0.16 m，确认目标台面提供支撑。成功时返回 `placed_on` 和实测 `retracted`。 |
+| `retract()` | 空爪时将机械臂移回初始待机姿态。 |
 | `release()` | 原位松爪。仅在物品已有支撑时使用，不可悬空释放。 |
 
-[公共 Worker](../../robot_agent/worker.py) 会为每个子任务加上 `report_task_result(task_id, success, summary, failure_reason)`。用当前 `task_id` 单独上报一次并结束子任务。失败时说明具体原因，成功时省略 `failure_reason` 或传空字符串。
+## 控制与反馈
 
-## 示例 · 从高架交接水瓶
+物体放稳和机械臂回到待机位是两个独立的物理状态。夹爪从物体旁退开时仍可能占据共享空间。可通过 `get_gripper_state` 读取 `retracted`。若机械臂与邻近设备的工作空间重叠，要检查实际净空。详见[高架取瓶](../../docs/scenes.md#handoff)。
 
-在[场景 02](../../configs/scenes/high_shelf_transfer.yaml) 中，`franka_1` 负责第一段搬运。首帧已看清目标时，可以省略 `look_at`。
-
-```text
-look_at(target="high_shelf")
-pick(target="water_bottle")
-place_on(object="water_bottle", target="handoff_table")
-```
-
-**交接条件**　抓取后 `held_object` 应为 `water_bottle`。放置后确认 `placed_on="handoff_table"`、`held_object` 为空且 `retracted=true`。如果反馈已确认放稳和撤离，即可上报，由 Stretch 接手。此时重新伸臂观察会占用交接区。
-
-[高架接力详解](../../docs/high-shelf-transfer.md) · [场景 03 客房补给](../../docs/scenes.md#hotel-turnover) · [场景 07 货盘装载](../../docs/scenes.md#warehouse-transport) · [场景 08 装箱供料](../../docs/scenes.md#collaborative-packing)
+[公共 Worker](../../robot_agent/worker.py) 提供 `report_task_result`，任务上报字段在所有型号间共享。
 
 ## 配置与实现
 

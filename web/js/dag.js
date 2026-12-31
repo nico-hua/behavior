@@ -1,7 +1,8 @@
 // The plan defines the graph. Runner rows are optional, including for plan-only runs.
 const labels = new Map(Object.entries({
   planned: "未派发", pending: "等待中", running: "执行中", succeeded: "成功",
-  failed: "失败", skipped: "已跳过", cancelled: "已取消", unknown: "未确认",
+  failed: "失败", skipped: "已跳过", cancelled: "已取消", unknown: "动作未确认",
+  unconfirmed: "证据不足", not_applicable: "条件不符",
 }));
 
 // Keep planner order within each layer, even when a parent occurs after its child.

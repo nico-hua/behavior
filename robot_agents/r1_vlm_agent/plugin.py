@@ -22,5 +22,6 @@ PLUGIN = RobotPlugin(
         "carry_container": ToolSpec({"target": "surface"}),
         "place_container": ToolSpec({"object": "container", "target": "surface"}),
     },
-    feedback_fields=("left", "right", "packed", "stage", "holding_both", "placed_on"),
+    binding_roles={"container": "container"},
+    feedback_fields=("left", "right", "holding_both", "placed_on"),
 )

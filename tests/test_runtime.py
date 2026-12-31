@@ -26,9 +26,10 @@ class Robot:
     def run(self, task, cancel, archive, emit):
         f = self.fixture
         f.tasks.append(task)
+        f.started.set()
         emit({"event": "tool_result", "action_id": "abc", "status": "succeeded"})
         if f.wait:
-            cancel.wait(4)
+            cancel.wait(15)
         ok = not cancel.is_set()
         return dict(task_id=task["task_id"], success=ok, summary="done",
                     failure_reason="" if ok else "cancelled", status="succeeded" if ok else "cancelled")
@@ -41,6 +42,7 @@ class RuntimeTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.scene = load_scene()
         self.tasks = []
+        self.started = threading.Event()
         self.wait = False
         self.nodes = [{"id": "first", "robot_id": "robot_1", "description": "observe"}]
         self.snapshot = dict(ready=True, session="test", digest=self.scene.digest, scene_id=self.scene.id,
@@ -146,10 +148,9 @@ class RuntimeTests(unittest.TestCase):
         self.wait = True
         with self.client() as client:
             url = self.submit(client)
-            for _ in range(100):
-                if self.tasks:
-                    break
-                time.sleep(.01)
+            # Synchronize on dispatch, independent of model setup and archive fsync latency.
+            if not self.started.wait(12):
+                self.fail(f"Worker not dispatched: {client.get(url).json()}")
             self.assertTrue(self.tasks)
             self.assertFalse(client.get("/health").json()["ready"])
             self.assertEqual(client.post("/tasks", json={"task": "move"}).status_code, 409)
@@ -177,6 +178,96 @@ class RuntimeTests(unittest.TestCase):
             usage = result["model_usage"]["planner"]
             self.assertEqual((usage["calls"], usage["missing_usage_calls"]), (1, 1))
             self.assertIsNone(usage["total_tokens"])
+
+    def test_invalid_draft_is_kept_and_revision_not_dispatched_for_plan_only(self):
+        requests = []
+        def reply(request):
+            context = json.loads(json.loads(request.content)["messages"][1]["content"])
+            requests.append(context)
+            tasks = self.nodes if len(requests) == 2 else [dict(self.nodes[0], depends_on=["first"])]
+            return httpx.Response(200, json={"choices":[{"finish_reason":"stop",
+                "message":{"content":json.dumps({"tasks":tasks})}}]})
+        self.planner.transport = httpx.MockTransport(reply)
+        with self.client() as client:
+            result = self.finish(client, self.submit(client, max_replans=1, pair_id="pair-1", plan_only=True))
+        self.assertEqual(result["status"], "planned")
+        self.assertEqual(result["model_usage"]["planner"]["calls"], 2)
+        self.assertNotIn("current_run", requests[0])
+        self.assertNotIn("pair-1", str(requests))
+        self.assertIn("current_run", requests[1])
+        self.assertIsNone(result["timing"]["execution_ms"])
+        self.assertEqual([p["valid"] for p in result["plans"]], [False, True])
+        folder = self.root / "runs" / result["id"]
+        self.assertTrue((folder / "planning/attempt_000/draft.json").exists())
+        self.assertTrue((folder / "planning/G0.json").exists())
+        self.assertEqual(self.tasks, [])
+
+    def test_safe_failure_replans_once_with_fresh_assignment(self):
+        from unittest.mock import patch
+        def dispatch(_, task, cancel, archive, emit):
+            self.tasks.append(task)
+            ok = len(self.tasks) == 2
+            return dict(task_id=task["task_id"], status="succeeded" if ok else "failed",
+                        success=ok, evidence_refs=["observation:1"], summary="ok" if ok else "", failure_reason=None if ok else "无法定位")
+        with patch.object(Robot, "run", dispatch), self.client() as client:
+            result = self.finish(client, self.submit(client, max_replans=1))
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["plan_version"], 1)
+        self.assertEqual(len(result["previous_tasks"]), 1)
+        self.assertEqual(len({t["task_id"] for t in self.tasks}), 2)
+        self.assertEqual(len(result["recoveries"]), 1)
+        self.assertIn("无法定位", str(self.context["current_run"]))
+        folder = self.root / "runs" / result["id"]
+        self.assertTrue((folder / "final_snapshot.json").exists())
+        t = result["timing"]
+        self.assertAlmostEqual(t["planning_ms"] + t["execution_ms"], t["total_ms"])
+
+    def test_dispatch_has_description_with_ids_but_no_scene_context(self):
+        self.nodes[0]["description"] = "观察易拉罐（can）"
+        self.nodes.append(dict(id="second", robot_id="robot_1", description="汇报易拉罐（can）的情况",
+                               depends_on=["first"]))
+        with self.client() as client:
+            result = self.finish(client, self.submit(client))
+        self.assertEqual(result["status"], "succeeded", result)
+        self.assertEqual(len(self.tasks), 2)
+        self.assertFalse(result["plans"][0].get("warnings"))
+        for task, node in zip(self.tasks, self.nodes):
+            self.assertEqual(task["description"], node["description"])
+            self.assertNotIn("context", result["tasks"][task["node_id"]])
+            self.assertFalse({"context","goal","placement","required_skills","objects","resources"} & task.keys())
+            path = self.root / "runs" / result["id"] / "tasks" / task["task_id"] / "task.json"
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["description"], node["description"])
+            self.assertNotIn("context", saved)
+        self.assertEqual(self.tasks[1]["dependency_results"]["first"]["summary"], "done")
+        self.assertEqual(set(result["plan"]), {"tasks"})
+
+    def test_object_reference_warnings_preserve_draft_and_dispatch_without_replanning(self):
+        descriptions = (
+            ("观察易拉罐（can），确认易拉罐稳定放置。", "易拉罐"),
+            ("观察易拉罐（not_in_scene）", "not_in_scene"),
+            ("观察易拉罐（brown_table）", "brown_table"),
+            ("观察 can", "can"),
+        )
+        with self.client() as client:
+            for text, reference in descriptions:
+                with self.subTest(text=text):
+                    self.nodes[0]["description"] = text
+                    result = self.finish(client, self.submit(client, max_replans=1))
+                    self.assertEqual(result["status"], "succeeded", result)
+                    self.assertIsNone(result["error"])
+                    self.assertEqual(result["recoveries"], [])
+                    proposal, = result["plans"]
+                    self.assertTrue(proposal["valid"])
+                    self.assertIn(reference, str(proposal["warnings"]))
+                    self.assertEqual(self.tasks[-1]["description"], text)
+                    self.assertNotIn("warnings", self.tasks[-1])
+                    folder = self.root / "runs" / result["id"] / "planning"
+                    self.assertEqual(json.loads((folder / "draft.json").read_text())["tasks"], self.nodes)
+                    validation = json.loads((folder / "attempt_000/validation.json").read_text())
+                    self.assertTrue(validation["ok"])
+                    self.assertEqual(validation["warnings"], proposal["warnings"])
+        self.assertEqual(len(self.tasks), len(descriptions))
 
     def test_crash_recovery_never_replays(self):
         store = Store(self.root)

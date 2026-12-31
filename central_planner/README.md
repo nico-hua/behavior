@@ -1,29 +1,51 @@
 # 中心规划器
 
-通过仓库根目录的 [behavior.sh](../behavior.sh) 启动服务。中心规划器、调度器和机器人 Agent 都运行在 [behavior_runtime](../behavior_runtime/__main__.py) 控制进程中。仿真在单独的进程中运行。
+[中心 API](../behavior_runtime/api.py)、[调度器](scheduler.py)和机器人 Agent 在同一进程内运行。仿真通过本机接口提供当前状态并执行技能。当前方法标识为 A，不加载历史任务、示范图或跨任务记忆。
 
-## 规划与执行
+## 规划协议
 
-1. [中心 API](../behavior_runtime/api.py) 接收 `POST /tasks`。运行时取得当前仿真快照，[SceneCatalog.context](../behavior_runtime/config.py) 整理场景、物体关系、机器人工作空间、实时状态和型号技能。
-2. [Planner.generate](planner.py) 每次调用都读取 [prompts/system.md](prompts/system.md) 作为系统消息。用户消息是包含 `scene`、`robots`、`robot_types` 和 `instruction` 的 JSON 字符串。仅修改提示词正文时，下一次规划就会读取新内容。场景配置、型号配置和根目录 `.env` 在启动时加载。
-3. [Plan](models.py) 校验节点 ID、依赖和环路，并通过 `validate_for` 核对机器人 ID。运行时还会校验[放置目标](../behavior_runtime/placement.py)和[场景交接条件](../behavior_runtime/coordination.py)。配置了 `checkpoints` 的场景要求计划覆盖所有检查点。只规划时到此结束。
-4. [execute](scheduler.py) 根据依赖并行调度空闲的不同机器人，同一实例串行执行。每次下发带独立的 `task_id` 和直接前置节点的结果摘要。节点失败时停止下发并请求取消其他执行中的节点，不自动重规划。
+[中心提示词](prompts/system.md) 要求规划器只返回 `tasks`。每项代表一台机器人可以连续完成的子任务，具体动作与工具由机器人自行选择。节点仅有四个字段。
 
-每个节点包含 `id`、`robot_id`、`description` 和 `depends_on`。放到台面的任务可声明 `placement`，给出 `object` 与 `target`。参见[任务图示例](../README.md#调度和追溯)。
+| 字段 | 用途 |
+| --- | --- |
+| `id` | 图内唯一的子任务标识 |
+| `robot_id` | 执行子任务的机器人实例 ID |
+| `description` | 自然语言子任务目标和限制。提示词要求每次提到物体时都附上场景 ID |
+| `depends_on` | 直接前驱 ID 数组。没有依赖时用空数组 |
 
-## 验证和追溯
+例如，对单机场景的一次观察任务，模型可以给出以下输出。示例仅用于说明数据格式。
 
-在仓库根目录使用 `behavior` 环境执行离线测试。
-
-```bash
-python -B -m unittest tests.test_planning tests.test_model_requests tests.test_runtime
+```json
+{
+  "tasks": [
+    {
+      "id": "inspect",
+      "robot_id": "robot_1",
+      "description": "确认蓝桌（blue_table）上的易拉罐（can）是否直立。",
+      "depends_on": []
+    }
+  ]
+}
 ```
 
-服务启动后，通过[控制台](../docs/web-console.md)或[中心 API](../docs/api.md)提交任务。传入 `plan_only: true` 可以检查模型生成的 DAG，机器人不会执行动作。
+## 一条指令的生命周期
 
-默认记录位于 `records/runs/<任务ID>/planning/`。其中 `prompt.json` 保存模型请求，`model_response.json` 保存模型回复，`validation.json` 保存校验结果，校验通过后写入 `dag.json`。在该目录中可用以下命令展开两条消息。
+1. [SceneCatalog.context](../behavior_runtime/config.py) 向中心提供当前场景、物体 ID、名称、空间关系、机器人状态及技能。首轮用户消息包含 `scene`、`robots`、`robot_types` 和 `instruction`。修订时可增加本次任务的 `current_run`。
+2. [Planner.generate](planner.py) 通过记录回调保存模型回复，校验[图结构](models.py)与执行者。提示词要求按 `名称（ID）` 引用场景实体。[运行时](../behavior_runtime/planning.py) 按场景原名和显式 ID 做字面匹配，兼容英文括号。漏标、裸 ID、名称与 ID 错配或引用未知 ID 只产生警告，原文照常派发，不触发重规划。该检查无法识别所有别称或代词。
+3. [调度器](scheduler.py) 按依赖和机器人空闲状态派发。不同实例可并行，同一实例串行。每次派单分配新的 `task_id`。机器人收到的第一条用户消息只有任务描述和直接前驱摘要。节点不传场景快照或预定动作。用于仿真动作追踪的会话和任务编号仍由运行时维护。
+4. [机器人 Agent](../robot_agent/worker.py) 依据本机技能、观测和反馈决定操作。仿真在动作执行时检查工具参数、物体持有、工位占用和工作区。条件型任务依赖描述和前驱报告，调度器仅按 DAG 依赖调度。
+5. 调度器收到有效成功报告后释放后继节点。失败后停止派发并通知并发节点退出。默认不重规划，配置预算后才可修订被拒草稿或在确认失败后规划剩余工作。证据不足为 `unconfirmed`，动作状态未知为 `unknown`，后者会隔离会话。检查实际物体状态时可查[任务终态快照](../docs/scenes.md#snapshot)。
+
+## 追溯与验证
 
 ```bash
-jq -r '.messages[0].content' prompt.json
-jq '.messages[1].content | fromjson' prompt.json
+python -B -m unittest tests.test_autonomy tests.test_projection tests.test_planning tests.test_runtime
+RUN=records/runs/$ID
+jq '{method,plans,plan_version,budget,recoveries,timing,model_usage}' "$RUN/result.json"
+jq -r '.messages[0].content' "$RUN/planning/attempt_000/prompt.json"
+jq '.messages[1].content | fromjson' "$RUN/planning/attempt_000/prompt.json"
 ```
+
+如发现物体标注问题，可查看任务详情的 `plans[].warnings` 和对应的 `planning/attempt_NNN/validation.json`。带警告的有效计划仍为 `ok: true`。警告只供追溯，不写进 DAG、机器人消息或下一轮提示词。
+
+每个 `attempt_NNN/` 保留提案对应的快照、投影、请求、脱敏回复、可解析的草稿、校验与通过后的计划。首轮仍可从 `planning/prompt.json` 等原路径读取。首个通过校验的版本是 `G0.json`，后续依次为 `G1.json` 等。规划失败的提案保留在尝试目录。只规划不会产生派发时刻。查看[接口用法](../docs/api.md)与[场景手册](../docs/scenes.md)。

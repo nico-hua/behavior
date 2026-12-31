@@ -1,10 +1,7 @@
 version: 1
 scene:
   id: hotel_turnover
-  description: >
-    客房清理与补给。绿色目标桌中央是唯一送水位，左侧回收台用于放置空罐。
-    高架仅固定臂可达，蓝色交接桌是两台机器人唯一共同可达的台面。
-    清桌与备水互不干扰，可以并行。绿色桌腾空且水瓶在交接桌放稳、固定臂撤回后，移动机器人才能接瓶送水。
+  description: 带高架、蓝桌、绿桌和回收台的客房
   simulation:
     type: InteractiveTraversableScene
     scene_model: Rs_int
@@ -44,7 +41,6 @@ objects:
     position: [0.59, -1.10, 0.7325]
 - id: high_shelf
   name: 高架
-  description: 高 1.50 米，只有固定臂能够从侧面抓取架上物体。
   roles: [surface]
   simulation:
     type: PrimitiveObject
@@ -57,7 +53,6 @@ objects:
 - id: water_bottle
   name: 水瓶
   max_tilt_deg: 12.0
-  description: 可从瓶身两侧夹持的红色水瓶，瓶盖为白色。
   roles: [graspable]
   initial_relations: {'on': high_shelf}
   simulation:
@@ -66,9 +61,8 @@ objects:
     model: atvnqy
     position: [0.42, -1.10, 1.585]
 - id: handoff_table
-  name: 蓝色交接桌
+  name: 蓝桌
   placement_radius_m: 0.045
-  description: 两台机器人共同可达的中转桌，中心用于交接。
   roles: [surface, navigation_station, single_slot]
   approach: {offset_xy: [0, 0.62], yaw_deg: 0}
   simulation:
@@ -80,9 +74,8 @@ objects:
     rgba: [0.09, 0.34, 0.68, 1]
     position: [0.42, -0.62, 0.255]
 - id: destination_table
-  name: 绿色目标桌
+  name: 绿桌
   placement_radius_m: 0.045
-  description: 客厅的绿色桌，空罐清走后才可在桌面中央放置新水瓶。
   roles: [surface, navigation_station, single_slot]
   approach: {offset_xy: [0, 0.62], yaw_deg: 0}
   simulation:
@@ -95,7 +88,6 @@ objects:
     position: [-0.85, -0.62, 0.255]
 - id: can
   name: 易拉罐
-  description: 客人留下的空易拉罐，需要送到回收台。
   roles: [graspable]
   initial_relations: {'on': destination_table}
   simulation:
@@ -105,7 +97,6 @@ objects:
     position: [-0.85, -0.62, 0.588]
 - id: return_table
   name: 回收台
-  description: 通道最左侧的橙色回收台，用于放置回收物品。
   roles: [surface, navigation_station]
   approach: {offset_xy: [0, 0.62], yaw_deg: 0}
   simulation:
@@ -119,17 +110,15 @@ objects:
 robots:
 - id: franka_1
   type: franka
-  description: 在支架上固定，负责高架和交接桌间的取放。
   position: [-0.08, -0.86, 0.76]
   workspace:
     reachable_surfaces: [high_shelf, handoff_table]
 - id: stretch_1
   type: stretch
-  description: 沿通道清理绿色桌、运送回收物和接力送水，无法接触高架。
   position: [-0.45, 0, 0.02]
   workspace:
     reachable_surfaces: [handoff_table, destination_table, return_table]
 stream:
-  camera_eye: [0.53, 1.51, 1.87]
-  camera_target: [-0.48, -0.56, 0.80]
-  focal_length_mm: 10.5
+  camera_eye: [0.56, 0.96, 2.09]
+  camera_target: [-0.38, -0.51, 0.8]
+  focal_length_mm: 13.1

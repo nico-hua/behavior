@@ -63,6 +63,8 @@ bash behavior.sh status
 
 [启动](#launch)并[确认就绪](#ready)后，将一条指令粘贴到控制台「新任务」，或[通过 HTTP 提交](#live)。「仅规划」检查任务图，「规划并执行」驱动机器人。重测前核对物品位置，必要时[重置场景](api.md#reset)。
 
+场景 YAML 定义初始物体、可达范围、设备绑定和仿真参数。规划器根据本次指令、场景事实和机器人技能生成任务图。下面的示例只供手动测试，节点数量、依赖和分工由模型决定。
+
 表中为 YAML 初始世界坐标 `[x, y, z]`，单位为米。实时位置见 `GET /scene`。
 
 <a id="single"></a>
@@ -100,12 +102,12 @@ python -B -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml &&
 
 #### 机器人设置
 
-| 实例 ID     | 型号    | 初始位置             | 场景描述中的分工                 |
+| 实例 ID     | 型号    | 初始位置             | 初始方位                 |
 | ----------- | ------- | -------------------- | -------------------------------- |
-| `robot_1` | Stretch | `[-0.85, 0, 0.02]` | 从左侧出发，负责蓝桌区域         |
-| `robot_2` | Stretch | `[1.39, 0, 0.02]`  | 从右侧出发，负责棕桌和垃圾桶区域 |
+| `robot_1` | Stretch | `[-0.85, 0, 0.02]` | 通道左侧         |
+| `robot_2` | Stretch | `[1.39, 0, 0.02]`  | 通道右侧 |
 
-两台 Stretch 的初始朝向均为 `[0, 0, 0, 1]`（xyzw），各有头部相机 `head` 和腕部相机 `wrist`。左右分工由 `description` 建议，`workspace` 未限制工位。
+两台 Stretch 的初始朝向均为 `[0, 0, 0, 1]`（xyzw），各有头部相机 `head` 和腕部相机 `wrist`。两台机器人的工作区均未额外限制工位。
 
 #### 物品与工位
 
@@ -165,10 +167,9 @@ python -B -m behavior_runtime check --scene configs/scenes/high_shelf_transfer.y
 
 > 请把高架上的水瓶送到客厅的绿色目标桌上，保持水瓶直立。
 
-1. `franka_1` 从 1.50 米高架取瓶，放在交接桌中心 **4.5 厘米**范围内，松爪并撤臂。
-2. 中心连续三帧确认放稳且固定臂已撤回后，`stretch_1` 才能接瓶并送往绿色桌。两次放置的倾角均不超过 **12°**。
+检查水瓶的 `on` 是否包含 `destination_table`、`held_by` 是否为空、倾角是否在 12° 以内。蓝桌的落点容差为 4.5 cm。固定臂放置时仅局部退开，返回待机姿态由独立的 `retract` 工具完成。可用 `get_gripper_state` 查看 `retracted`，确认机械臂是否已回到待机位。
 
-最终水瓶的 `on` 应包含 `destination_table`，`held_by` 为空。可用[自动验收](#verify)检查两段搬运，详见[高架接力与录像](high-shelf-transfer.md)。
+[Franka 控制器](../robot_agents/franka_vlm_agent/robot/adapter.py) 根据物体包围盒和接触状态确定侧抓位姿，用 [Panda 运动学](../robot_agents/franka_vlm_agent/robot/motion.py) 在关节限位内规划运动，夹爪使用 `sticky` 辅助抓取。移动货架或更换瓶型后，需重查侧向净空、夹爪宽度与抓取姿态。重测前可[重置场景](api.md#reset)，再通过 `GET /scene` 确认水瓶回到 `high_shelf`。
 
 <a id="hotel-turnover"></a>
 
@@ -185,10 +186,10 @@ python -B -m behavior_runtime check --scene configs/scenes/hotel_turnover.yaml &
 
 #### 机器人设置
 
-| 实例 ID       | 型号和相机                         | 初始位置                 | 可操作台面与分工                                                                                            |
+| 实例 ID       | 型号和相机                         | 初始位置                 | 可操作台面                                                                                            |
 | ------------- | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `franka_1`  | Franka Panda 固定臂，腕部相机      | `[-0.08, -0.86, 0.76]` | 从 `high_shelf` 取瓶，直立放到 `handoff_table` 并撤臂                                                   |
-| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]`     | 从 `destination_table` 取罐送至 `return_table`，之后从 `handoff_table` 接瓶送回 `destination_table` |
+| `franka_1`  | Franka Panda 固定臂，腕部相机      | `[-0.08, -0.86, 0.76]` | `high_shelf`、`handoff_table`                                                   |
+| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]`     | `destination_table`、`return_table`、`handoff_table` |
 
 #### 物品与工位
 
@@ -203,47 +204,13 @@ python -B -m behavior_runtime check --scene configs/scenes/hotel_turnover.yaml &
 | `can`               | 易拉罐，初始在绿色桌中央，可抓取           | `[-0.85, -0.62, 0.588]`  |
 | `return_table`      | 橙色回收台，位于通道最左端，用于放置易拉罐 | `[-1.45, -0.62, 0.255]`  |
 
-交接桌和绿色桌均设为 `single_slot`，每张桌一次只放一件物品。绿色桌有罐时，送水节点的 `depends_on` 必须包含清桌和备水两个节点。
+交接桌和绿色桌均设为 `single_slot`，每张桌一次只能容纳一件物品。绿色桌初始已有易拉罐。两张桌的放置中心容差均为 4.5 cm，水瓶最大倾角为 12°。
 
 #### 测试指令
 
 > 请清走客厅绿色桌上的易拉罐，送到回收台。再把高架上的新水瓶直立放在绿色桌中央。
 
-| 子任务 | 执行者        | 启动条件                   | 成功条件                               |
-| ------ | ------------- | -------------------------- | -------------------------------------- |
-| 清桌   | `stretch_1` | 可与备水同时开始           | 易拉罐在回收台，夹爪已松开             |
-| 备水   | `franka_1`  | 可与清桌同时开始           | 水瓶在交接桌中央直立放稳，固定臂已撤回 |
-| 送水   | `stretch_1` | 清桌和备水均已通过放置校验 | 水瓶在绿色桌中央直立放稳，交接桌为空   |
-
-三次放置均需连续三帧稳定。水瓶在交接桌和绿色桌上的中心偏差均不超过 **4.5 厘米**，倾角不超过 **12°**。最终两件物品的 `held_by` 都应为空。
-
-**冲突测试**　在初始布局下选择「仅规划」，输入「请保持绿色目标桌上的易拉罐原位不动，把高架水瓶也放在绿色目标桌正中央。」中心应拒绝计划。
-
-不启动仿真时，可用 `python -B -m unittest tests.test_hotel_turnover` 测试依赖和放置失败处理。
-
-<a id="verify"></a>
-
-### 02、03 自动验收
-
-在初始布局下，按场景任选一条命令。[验收脚本](../tests/verify_handoff.py)会**提交新任务并实际执行**。已有执行记录时，直接跳到离线验收。
-
-```bash
-# 02 高架取瓶接力
-python -B -m tests.verify_handoff --api "$API" --submit
-```
-
-```bash
-# 03 客房清理与补给
-python -B -m tests.verify_handoff --scene hotel_turnover --api "$API" --submit --video
-```
-
-两条命令均可选用 `--video`，录像保存到 `records/runs/$ID/overview.mp4`。离线验收时，将顶层任务 ID 存入 `ID`。
-
-```bash
-python -B -m tests.verify_handoff "$ID" --offline
-```
-
-脚本核对取放轨迹、交接顺序和放置结果。03 还检查清桌与备水的执行时间是否重叠、送水是否等待两项校验，以及两件物品的最终位置。输出 `"verified": true` 表示通过。
+观察最终易拉罐和水瓶的支撑面、是否仍被夹持，以及两台机器人的轨迹是否发生冲突。对照实验可要求“只把易拉罐移到回收台，保持水瓶不动”，比较两份模型生成的任务图。
 
 <a id="dual-buffer-swap"></a>
 
@@ -264,7 +231,7 @@ bash behavior.sh start --scene configs/scenes/dual_buffer_swap.yaml
 | 中转台 B `pad_right` |         0.45 | 空                    | 空     |
 | 棕桌 `brown_table`   |         1.20 | 水瓶 `water_bottle` | 易拉罐 |
 
-两车并行将物品送到近端中转台，放稳后导航退回各自原桌。两车均归位后，左车先取回水瓶。左车回到蓝桌后，右车才进通道取罐。检查四次放置、退回工位和底盘轨迹，确认未触发近距制动。
+表中“交换后”对应本条用户指令。可检查两个中转台是否为空、最终支撑关系是否正确，以及轨迹中是否触发近距制动。控制器根据相对位置和速度制动，没有预设哪台机器人先通过。
 
 <a id="inspection-delivery"></a>
 
@@ -276,15 +243,15 @@ bash behavior.sh start --scene configs/scenes/inspection_delivery.yaml
 
 > 先看会议室门口的标识牌。绿色就送水，红色就停止配送并告诉我。看不清时也不要进入。
 
-[TurtleBot](../robot_agents/turtlebot_vlm_agent/) `turtlebot_1` 从 `[-1, 0.92, 0.025]` 驶到门口巡检点 `sign_station`，用前向 RGB 相机连续三次读取 `access_sign`，随后退回等待位。Stretch `stretch_1` 从 `[-1.32, 0, 0.02]` 出发，获准后把工作台 `supply_table` 的 `water_bottle` 送到会议桌 `meeting_table`。
+[TurtleBot](../robot_agents/turtlebot_vlm_agent/) `turtlebot_1` 从 `[-1, 0.92, 0.025]` 出发，巡检工位为 `sign_station`。标牌 `access_sign` 由前向 RGB 相机取三帧判色。Stretch `stretch_1` 从 `[-1.32, 0, 0.02]` 出发，可操作工作台 `supply_table` 和会议桌 `meeting_table`。水瓶 `water_bottle` 初始在工作台上。
 
-| 场景状态                   | 预期结果                                   |
-| -------------------------- | ------------------------------------------ |
-| 启动，绿色                 | 读牌且停车让行后才可取瓶，最终水瓶在会议桌 |
-| 第一次重置，红色           | 拒绝配送，说明禁入原因                     |
-| 第二次重置，灰色模拟不可读 | 拒绝配送，说明无法确认                     |
+启动时可用 `--variant green`、`--variant red` 或 `--variant gray` 指定标牌。`default` 采用场景里配置的初始颜色。以下命令用于红牌对照实验，执行前先停止已运行的服务。
 
-每次[重置](api.md#reset)切换一次，第三次回到绿色。拒送时巡检节点应报告原因，任务显示 `failed`，配送节点为 `skipped`，水瓶仍在工作台。门口由巡检点和标牌表示。
+```bash
+bash behavior.sh start --scene configs/scenes/inspection_delivery.yaml --seed 40 --variant red
+```
+
+重置会恢复同一变体，不会轮换颜色。绿色、红色或无法识别对应的配送决策来自用户指令。只要求报告标牌颜色时，读出红色同样可以是成功的观察。条件要求通过子任务描述和前驱报告传递，调度器不会按颜色自动过滤节点。可分别检查判读、机器人决策和水瓶位置。
 
 <a id="kitchen-preparation"></a>
 
@@ -298,12 +265,12 @@ bash behavior.sh start --scene configs/scenes/kitchen_preparation.yaml
 
 [Fetch](../robot_agents/fetch_vlm_agent/) `fetch_1` 从 `[-0.30, 0.12, 0.015]` 出发，操作滑门柜 `kitchen_cabinet`。Stretch `stretch_1` 从 `[1.54, 0, 0.02]` 出发。早餐桌分为两个独立放置区。
 
-| 物品                     | 起点                       | 中转与目标                                     |
-| ------------------------ | -------------------------- | ---------------------------------------------- |
-| 盒装牛奶 `milk_carton` | 柜内搁板 `cabinet_shelf` | 暂存台 `staging_table` → `breakfast_milk` |
-| 矿泉水 `water_bottle`  | 工作台 `supply_table`    | `breakfast_water`，随后 Stretch 退回工作台   |
+| 机器人 | 可达表面 | 初始物品 |
+| --- | --- | --- |
+| Fetch | 柜内搁板 `cabinet_shelf`、蓝色工作台 `staging_table`、早餐桌左区 `breakfast_milk` | 搁板上有盒装牛奶 `milk_carton` |
+| Stretch | 深棕色工作台 `supply_table`、早餐桌右区 `breakfast_water` | 工作台上有矿泉水 `water_bottle` |
 
-开柜取奶和送水可并行。牛奶暂存、矿泉水放稳且 Stretch 退出后，Fetch 才能送奶。关门前用 `get_cabinet_state` 核对 `milk_ready` 和 `water_ready` 均为真。最终两件物品均已释放，`door_closed=true`。
+柜内取放受滑门开度和净空限制。Fetch 的三个台面共用同一标定操作位，夹持物品时不能移动底盘。未要求经过特定台面，关门也不检查其他物品的配送进度。可单独测试“打开柜门再关上，不搬动物品”。
 
 <a id="warehouse-transport"></a>
 
@@ -315,13 +282,13 @@ bash behavior.sh start --scene configs/scenes/warehouse_transport.yaml
 
 > 将高架上的商品运到出货区的绿色工作台，卸货后让运输机器人返回装货站。
 
-| 实例                                             | 初始位置                 | 分工                                                                      |
-| ------------------------------------------------ | ------------------------ | ------------------------------------------------------------------------- |
-| `franka_1` · Franka                           | `[-1.08, -0.86, 0.76]` | 从 `high_shelf` 取 `water_bottle`，装上货盘 `freight_1_tray` 并撤臂 |
-| `freight_1` · [Freight](../robot_agents/freight_vlm_agent/) | `[-0.42, -0.70, 0.02]` | 在 `dock_a` 空车对接，带货驶至 `dock_b`，卸货后空车返回               |
-| `stretch_1` · Stretch                         | `[1.35, 0, 0.02]`      | 从停稳的货盘取瓶，送到 `shipping_table` 后收臂                          |
+| 实例 | 初始位置 | 可达表面或绑定设备 |
+| --- | --- | --- |
+| `franka_1` · Franka | `[-1.08, -0.86, 0.76]` | `high_shelf`、`freight_1_tray` |
+| `freight_1` · [Freight](../robot_agents/freight_vlm_agent/) | `[-0.42, -0.70, 0.02]` | 车站 `dock_a`、`dock_b`，货盘 `freight_1_tray` |
+| `stretch_1` · Stretch | `[1.35, 0, 0.02]` | `freight_1_tray`、`shipping_table` |
 
-固定支架 `arm_stand` 和背板 `shelf_back` 位于装货区。验收时核对两站停车和制动、货盘相对位置及运输期间的支撑。最终水瓶在出货台，货盘为空，Freight 停回 A 站。
+固定支架 `arm_stand` 和背板 `shelf_back` 在高架旁，`water_bottle` 初始在高架上。货盘随车移动，机械臂能否触及它取决于实时位置。Freight 可沿直线双向载货，行驶中核对货盘支撑、偏移和倾角。回到起始站是本例的用户要求。
 
 <a id="collaborative-packing"></a>
 
@@ -333,27 +300,19 @@ bash behavior.sh start --scene configs/scenes/collaborative_packing.yaml
 
 > 收集高架上的饮用水和工作台上的饼干盒、易拉罐，将它们装入蓝色周转箱，再把整箱搬到出货台。
 
-| 实例                              | 初始位置                 | 物品与工位                                                                                                |
-| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `franka_1` · Franka            | `[-0.26, -0.86, 0.76]` | 高架 `high_shelf` 的水瓶 `water_bottle` → `water_pad`                                              |
-| `stretch_1` · Stretch          | `[1.26, 0, 0.02]`      | `cookie_table` 的 `cookie_box` → `food_pad`，`can_table` 的 `can` → `drink_pad`，再退回罐桌 |
-| `r1_1` · [R1](../robot_agents/r1_vlm_agent/) | `[-1.37, 0.04, 0.005]` | 将三件商品依次装入 `packing_table` 上的 `blue_tote`，双臂搬至 `shipping_table`                      |
+还可在同一初始布局提交只涉及水瓶的指令。
 
-高架区另有支架 `arm_stand` 和背板 `shelf_back`。两台供料机器人退出后，R1 按水瓶、饼干盒、易拉罐的顺序装箱，抓盒前按盒子朝向转腕。每装一件复核箱内全部商品的 `inside` 关系。三件齐全后才可双臂搬箱。最终箱体应在出货台放稳，商品齐全且全部松爪。
+> 收集高架上的饮用水，将它装入蓝色周转箱，再把整箱搬到出货台。
 
-### 04–08 协作检查点
+| 实例 | 初始位置 | 可达表面 |
+| --- | --- | --- |
+| `franka_1` · Franka | `[-0.26, -0.86, 0.76]` | `high_shelf`、`water_pad` |
+| `stretch_1` · Stretch | `[1.26, 0, 0.02]` | `cookie_table`、`can_table`、`food_pad`、`drink_pad` |
+| `r1_1` · [R1](../robot_agents/r1_vlm_agent/) | `[-1.37, 0.04, 0.005]` | `water_pad`、`food_pad`、`drink_pad`、`packing_table`、`shipping_table` |
 
-这些专用场景按完整任务验收。控制台「填入示例」提供对应指令。中心按 YAML 的 `checkpoints` 核对机器人、依赖和放置目标，子任务上报后再核对实际动作和现场状态。检查点不满足时停止后续派发。再次测试前请先重置。
+水瓶 `water_bottle` 在高架上，饼干盒 `cookie_box` 和罐子 `can` 分别在 `cookie_table` 和 `can_table` 上。箱体 `blue_tote` 位于 `packing_table`。高架旁还有支架 `arm_stand` 和背板 `shelf_back`。
 
-也可在服务就绪后用[验收脚本](../tests/verify_cooperation.py)提交示例并核对归档。把场景 ID 换成当前场景。录像需要 `ffmpeg`，不录像可省略 `--video`。
-
-```bash
-python -B -m tests.verify_cooperation --scene dual_buffer_swap --api "$API" --submit --video
-```
-
-已有任务可直接运行 `python -B -m tests.verify_cooperation "$ID" --offline`，自定义归档目录时加 `--records 路径`。05 拒送时应同时看到 `verified: true` 和 `outcome: refused`。
-
-2026-12-28 在 5090 服务器上复核了 04–08。08 的整箱平移共 181 帧，三件商品全程在箱内，放稳后箱体距出货台中心约 4.1 毫米。各场景的任务 ID 和归档目录见[验收记录](../SCENES_04_08_PROGRESS.md)。
+R1 按实测支撑面、夹持宽度和箱内净空操作。夹箱时记录实际载荷，搬箱期间检查货物是否掉落。空箱、只装一件或装入多件都可搬运。两条指令应分开实验，重置后再执行第二条，比较计划涉及的物品和最终 `inside` 关系。对于单件任务，还应检查未请求的饼干盒与易拉罐有没有被移动。
 
 <a id="live"></a>
 
@@ -383,11 +342,27 @@ curl -fsS "$API/tasks/$ID" | jq '{id,scene_id,plan_only,status,plan,tasks,error}
 
 `planning` 或 `running` 时重复查询。`planned` 表示仅规划完成，`succeeded` 表示所有节点成功。搬运后还需核对物体位置和夹持状态。详见 [API 手册](api.md)。
 
+<a id="snapshot"></a>
+
+### 核对任务结束时的物体关系
+
+`GET /scene` 返回当前画面对应的物体状态。若场景已经重置或执行过下一条指令，请查询该次任务的归档。下面的命令适用于默认记录目录，`ID` 是提交任务时返回的完整编号。
+
+```bash
+RUN="records/runs/$ID"
+jq '{status,summary,error,snapshot_error}' "$RUN/result.json"
+jq '.objects[] | {id,on,inside,held_by,position_m}' "$RUN/final_snapshot.json"
+```
+
+例如，单瓶装箱完成后，检查 `water_bottle` 的 `inside` 是否包含 `blue_tote`，箱子的 `on` 是否包含 `shipping_table`，并确认两者的 `held_by` 都为空。仅规划时没有机器人执行记录。若缺少终态快照，可先检查 `snapshot_error` 和当前会话日志。
+
 <a id="edit"></a>
 
 ## 4. 修改场景后如何核对
 
+- 全景相机的位置 `stream.camera_eye` 和目标点 `stream.camera_target` 使用世界坐标，单位为米。`stream.focal_length_mm` 是焦距。可先在[控制台](web-console.md)试调视角，确认门框没有遮挡关键工位，再写入 YAML 并重启。全景相机不会改变机器人头部或腕部相机的视角。
 - 编辑[场景 YAML](../configs/scenes/) 的 `objects`、`robots` 和 `stream`。导航工位需配置 `navigation_station` 和 `approach`，移动物品后同步更新 `initial_relations`。单物品台面同时声明 `surface` 和 `single_slot`。
+- `workspace.reachable_surfaces` 声明工作区，`workspace.bindings` 关联控制器依赖的实际设备。更名时同步更新绑定。调整几何尺寸后，需要重新验证夹爪净空、标定车道和相机视野。
 - `type` 引用型号配置。参见 [Stretch](../configs/robot_types/stretch/robot.yaml)（[技能](../configs/robot_types/stretch/skills.yaml)）、[Franka](../configs/robot_types/franka/robot.yaml)（[技能](../configs/robot_types/franka/skills.yaml)）和[新型号接入教程](add-robot-vlm-agent.md)。
 
 以下命令只做静态校验，不会启动或中断仿真。可达性和抓取效果需在仿真中验证。

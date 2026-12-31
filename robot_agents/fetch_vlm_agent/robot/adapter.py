@@ -22,11 +22,13 @@ class FetchAdapter:
         self.robot, self.robot_id = robot, robot.name
         self.scene = scene
         self.bodies = {key: env.scene.object_registry("name", key) for key in scene.objects}
-        self.surfaces = scene.robots[self.robot_id]["workspace"]["reachable_surfaces"]
+        workspace = scene.robots[self.robot_id]["workspace"]
+        self.surfaces = workspace["reachable_surfaces"]
+        self.cabinet_surface = workspace["bindings"]["cabinet_surface"]
         self.arm = robot.default_arm
         self.ctrl = robot.controller_action_idx
         self.eef = robot.links[robot.eef_link_names[self.arm]]
-        self.cabinet = self.bodies["kitchen_cabinet"]
+        self.cabinet = self.bodies[workspace["bindings"]["cabinet"]]
         self.panel = self.cabinet.links["panel"]
         self.freq = scene.layout["environment"]["action_frequency"]
         self.q, self.grip, self.speed = self.joints(), 1., 0.
@@ -128,11 +130,11 @@ class FetchAdapter:
     def dock(self):
         pos, yaw = self.base_pose()
         if np.linalg.norm(pos[:2] - self.station()) > .02 or abs(yaw + math.pi / 2) > .05:
-            yield from self.navigate("cabinet_shelf")
+            yield from self.navigate(self.cabinet_surface)
 
     def station(self):
-        base = array(self.bodies["cabinet_shelf"].get_position_orientation()[0])
-        return base[:2] + self.scene.objects["cabinet_shelf"]["approach"]["offset_xy"]
+        base = array(self.bodies[self.cabinet_surface].get_position_orientation()[0])
+        return base[:2] + self.scene.objects[self.cabinet_surface]["approach"]["offset_xy"]
 
     def move(self, xyz, phase, held=None, speed=.18):
         """Interpolate arm targets, checking the measured endpoint and grip."""
@@ -194,24 +196,19 @@ class FetchAdapter:
             obj.states[relation].clear_cache()
         return obj.states[OnTop].get_value(self.bodies[surface])
 
-    def breakfast_state(self):
-        return {"milk_ready": bool(self.supported("milk_carton", "breakfast_milk")),
-                "water_ready": bool(self.supported("water_bottle", "breakfast_water"))}
-
     def slide(self, opening):
         if self.holding():
             raise ValueError("Fetch needs an empty gripper for the door")
-        if not opening and not all((ready := self.breakfast_state()).values()):
-            raise ValueError(f"Cannot close cabinet until breakfast is served: {ready}")
         yield from self.dock()
         expected = "door_open" if opening else "door_closed"
         if self.public_state()[expected]:
             return self.status()
         if not opening:
-            # Return from the far side of the breakfast table in front of the
-            # handle. Recompute targets as the mobile base reacts to the arm.
-            for x in (-.25, -.52, -.74):
-                yield from self.move([x, -.48, .71], "clear_counter")
+            # Stay clear of the worktop as the wrist crosses to the handle.
+            origin = array(self.cabinet.get_position_orientation()[0])
+            for dx in (.37, .10, -.12):
+                if self.tip()[0] > origin[0] + dx:
+                    yield from self.move(origin + [dx, .32, 0.], "clear_counter")
             yield from self.dock()
         # The handle is part of the slider link, without a motor. Only contact
         # with Fetch's fingers can move it. Measure the slider before grasping.
@@ -231,55 +228,63 @@ class FetchAdapter:
         return self.status()
 
     def pick(self, name, cabinet):
-        surface = "cabinet_shelf" if cabinet else "staging_table"
-        if name != "milk_carton" or self.holding() or not self.supported(name, surface):
-            raise ValueError(f"Reachable, free {name} required on {surface}")
-        if not self.public_state()["door_open"]:
-            raise RuntimeError("Cabinet must be open before moving the milk")
+        if name not in self.scene.by_role("graspable") or self.holding():
+            raise ValueError("Pick requires an empty hand and a graspable object")
+        if cabinet and not self.public_state()["door_open"]:
+            raise RuntimeError("Cabinet opening obstructed by door")
+        surface = next((k for k in self.surfaces if (k == self.cabinet_surface) == cabinet
+                        and self.supported(name, k)), None)
+        if surface is None:
+            raise ValueError(f"{name} is not on a reachable surface for this grasp")
         yield from self.dock()
         obj = self.bodies[name]
         target = array(obj.aabb_center)
         if float(obj.aabb_extent[0]) > .087:
-            raise ValueError("Milk carton too wide for Fetch")
+            raise ValueError("Object too wide for Fetch")
         if cabinet:
             top = float(obj.aabb[1][2])
             if top + .067 >= float(self.cabinet.get_position_orientation()[0][2]) + .15:
                 raise ValueError("Insufficient overhead clearance in cabinet")
         entry = target.copy()
-        entry[1] = -.56
-        yield from self.move(entry, "align_carton")
-        yield from self.move(target, "approach_carton", speed=.10)
+        entry[1] += .24
+        yield from self.move(entry, "align_item")
+        yield from self.move(target, "approach_item", speed=.10)
         yield from self.grasp(obj)
         target[2] += .055
-        yield from self.move(target, "lift_carton", held=obj, speed=.09)
-        target[1] = -.56
-        yield from self.move(target, "withdraw_carton", held=obj)
-        if self.supported(name, surface) or (cabinet and float(obj.aabb[0][1]) <= float(self.panel.get_position_orientation()[0][1])):
+        yield from self.move(target, "lift_item", held=obj, speed=.09)
+        target[1] = entry[1]
+        yield from self.move(target, "withdraw_item", held=obj)
+        blocked = cabinet and float(obj.aabb[0][1]) <= float(self.panel.get_position_orientation()[0][1])
+        if self.supported(name, surface) or blocked:
             raise RuntimeError(f"{name} has not cleared the source")
         return self.status()
 
     def place(self, name, target):
         obj = self.bodies[name]
-        if name != "milk_carton" or not self.holding(obj) or target not in ("staging_table", "breakfast_milk"):
-            raise ValueError("Fetch requires milk in hand and a valid breakfast or staging surface")
+        if not self.holding(obj) or target not in self.surfaces:
+            raise ValueError("Expected a held object and a reachable surface")
+        if target == self.cabinet_surface:
+            if not self.public_state()["door_open"]:
+                raise RuntimeError("Cabinet opening obstructed by door")
+            top = float(self.bodies[target].aabb[1][2]) + float(obj.aabb_extent[2])
+            if top + .067 >= float(self.cabinet.get_position_orientation()[0][2]) + .15:
+                raise ValueError("Insufficient overhead clearance in cabinet")
         if any(self.supported(other, target) for other in self.scene.by_role("graspable") if other != name):
             raise RuntimeError(f"Occupied target {target}")
-        if target == "breakfast_milk" and not self.supported("water_bottle", "breakfast_water"):
-            raise RuntimeError("Water delivery has not been confirmed")
         dest = self.bodies[target]
         drop = array(dest.aabb_center)
         drop[2] = float(dest.aabb[1][2]) + float(obj.aabb_extent[2]) / 2 + .006
         hover = drop - (array(obj.aabb_center) - self.tip()) + [0., 0., .05]
         entry = hover.copy()
-        entry[1] = -.56
+        entry[1] += .24
         yield from self.move(entry, "cross_to_table", held=obj)
         yield from self.move(hover, "above_destination", held=obj)
         goal = self.tip() + drop - array(obj.aabb_center)
-        yield from self.move(goal, "lower_carton", held=obj, speed=.09)
+        yield from self.move(goal, "lower_item", held=obj, speed=.09)
         yield from self.release()
         yield from self.move(goal + [0., .23, 0.], "leave_table")
         if not self.supported(name, target):
-            raise RuntimeError(f"Milk not resting on {target}")
+            raise RuntimeError(f"{name} not resting on {target}")
         return {**self.status(), "placed_on": target}
 
     def execute_skill(self, skill, arguments):
@@ -292,5 +297,5 @@ class FetchAdapter:
         if skill == "place_on":
             return (yield from self.place(arguments["object"], arguments["target"]))
         if skill == "get_cabinet_state":
-            return {**self.status(), **self.breakfast_state()}
+            return self.status()
         raise ValueError(f"Unsupported Fetch action: {skill}")

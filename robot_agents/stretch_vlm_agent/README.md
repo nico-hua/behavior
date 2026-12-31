@@ -1,6 +1,6 @@
 # Stretch VLM Agent · 移动取放
 
-Stretch 负责在不同工位之间搬运单件物品。它可以从 Franka 撤离后的交接桌取走水瓶，也可以把易拉罐投入垃圾桶。到站后，头部相机帮助判断台面方向，腕部相机用于确认夹爪是否对准目标。
+Stretch 在平面车道上移动，使用单伸缩臂侧抓物体。头部和腕部 RGB 画面由各自的相机提供。
 
 <p align="center">
   <img src="../../docs/assets/robots/Stretch.png" width="300" alt="白色低底盘上的竖直立柱，顶部为相机，侧面伸出水平机械臂和双指夹爪">
@@ -33,28 +33,16 @@ Stretch 负责在不同工位之间搬运单件物品。它可以从 Franka 撤�
 | `navigate(target)` | 前往已配置接近位姿的工位，按地图行驶并对齐工位朝向。`target` 填工位 ID，例如 `brown_table`。 |
 | `move_base(distance_m)` | 沿车身方向微调，正值前进、负值后退，位移绝对值为 0.10–0.20 m。 |
 | `rotate_base(angle_deg)` | 原地微调航向，正值左转、负值右转，角度绝对值为 5–30°。 |
-| `pick(target)` | 空爪时侧抓可达台面上的物品，抬升并收臂。抓前用最新腕部图像确认物品居中且进路通畅。 |
+| `pick(target)` | 空爪时侧抓可达台面上的物品，抬升并收臂。 |
 | `place_on(object, target)` | 把手中物品放到有可达空位的台面上，松爪并撤回。 |
 | `place_in(object, target)` | 对准目标容器开口，释放物品并撤回。当前技能不支持从容器中取物。 |
-| `release()` | 在当前位置张开夹爪。任务指定落点时使用相应的放置工具。 |
+| `release()` | 原地张开夹爪。 |
 
-[公共 Worker](../../robot_agent/worker.py) 会为每个子任务加上 `report_task_result(task_id, success, summary, failure_reason)`。用当前 `task_id` 单独上报一次并结束子任务。失败时说明具体原因，成功时省略 `failure_reason` 或传空字符串。
+## 控制与反馈
 
-## 示例 · 把棕桌上的水瓶放入垃圾桶
+工具独立开放，Agent 自行决定观察方向、移动时机和目标。控制器通过地图、夹爪几何与物体包围盒计算低层动作。`controller_result` 表示动作执行情况，落点需要结合实际观测或中心的目标检查判断。
 
-在[场景 01](../../configs/scenes/rs_int_dual.yaml) 中，`robot_2` 可按下列顺序操作。每行代表一次独立调用，抓取前需确认腕部画面，抓稳后才能驶离。
-
-```text
-navigate(target="brown_table")
-look_at_gripper()
-pick(target="water_bottle")
-navigate(target="trash_bin")
-place_in(object="water_bottle", target="trash_bin")
-```
-
-**完成条件**　放置动作返回 `controller_result` 仅表示控制器完成了动作。结合新画面核对落点，仿真验收时还要检查水瓶的 `inside` 包含 `trash_bin` 且 `held_by` 为空。如果子任务另有 `completion.finish_at`，须先按要求回到等待工位并停车。
-
-[单机与双机示例](../../docs/scenes.md#single) · [场景 04 双车交换](../../docs/scenes.md#dual-buffer-swap) · [场景 07 货盘卸货](../../docs/scenes.md#warehouse-transport)
+[公共 Worker](../../robot_agent/worker.py) 提供 `report_task_result`，任务上报字段在所有型号间共享。
 
 ## 配置与实现
 

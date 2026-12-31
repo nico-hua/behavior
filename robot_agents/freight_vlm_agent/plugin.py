@@ -14,5 +14,6 @@ PLUGIN = RobotPlugin(
     create_adapter=create_adapter,
     tools={"navigate": NAVIGATE, "dock": NAVIGATE, "undock": ToolSpec(),
            "get_cargo_state": ToolSpec(), "transport": NAVIGATE, "return_home": ToolSpec()},
-    feedback_fields=("dock", "braked", "loaded", "cargo", "dock_error_m", "offset_m", "tilt_deg"),
+    binding_roles={"tray": "surface", "stations": "navigation_station[]"},
+    feedback_fields=("dock", "braked", "cargo", "loaded", "offset_m", "tilt_deg"),
 )

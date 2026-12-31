@@ -14,6 +14,6 @@ PLUGIN = RobotPlugin(
     create_adapter=create_adapter,
     tools={"navigate": NAVIGATE, "get_cabinet_state": ToolSpec(), "open_cabinet": ToolSpec(),
            "close_cabinet": ToolSpec(), "pick_from_cabinet": PICK, "pick": PICK, "place_on": PLACE_ON},
-    feedback_fields=("held_object", "placed_on", "station", "door_open", "door_closed", "door_travel_m",
-                     "milk_ready", "water_ready"),
+    binding_roles={"cabinet": "observable", "cabinet_surface": "surface"},
+    feedback_fields=("held_object", "placed_on", "station", "door_open", "door_closed", "door_travel_m"),
 )

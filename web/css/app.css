@@ -76,7 +76,7 @@ textarea { resize:vertical; display:block; width:100%; margin:12px 0; min-height
 .meta svg { width:14px; height:14px }
 .subhead { margin:15px 0 8px; border-top:1px solid var(--line); padding-top:14px }
 #node { margin-top:14px; padding:12px; background:var(--soft); border-radius:9px; font-size:13px }
-#node p { white-space:pre-wrap; margin-top:6px }
+#node p { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:6px }
 #outcome, #model-usage { margin-top:14px; padding:10px 12px; border:1px solid #d5e5ff; background:#f6faff; border-radius:9px; font-size:13px }
 #outcome summary, #model-usage summary { color:var(--brand); font-weight:550 }
 #usage-total, .usage-row { font-variant-numeric:tabular-nums }
