@@ -180,7 +180,7 @@ objects:
   max_tilt_deg: 8.0
   simulation:
     type: USDObject
-    usd_path: r1_vlm_agent/assets/blue_tote.usda
+    usd_path: robot_agents/r1_vlm_agent/assets/blue_tote.usda
     category: storage_box
     abilities: {}
     position: [-0.71, -0.62, 0.596]

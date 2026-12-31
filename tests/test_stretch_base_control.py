@@ -82,6 +82,61 @@ class BaseControlTests(unittest.TestCase):
             (step or self.integrate)(speed, angular)
         self.fail("relative motion exceeded the executor step budget")
 
+    def navigate_path(self, path, *, goal=None, yaw_deg=0., loaded=False):
+        # Use the real navigator with a 30 Hz differential drive and a sampled map path.
+        if goal is None:
+            goal = path[-1]
+        self.position[:2] = path[0]
+        self.yaw = 0.
+        self.commands.clear()
+        adapter = self.adapter
+        adapter.grip = -1. if loaded else 1.
+        adapter.robot.base_control_idx = [0, 1]
+        adapter.approaches["station"] = {"offset_xy": [0., 0.], "yaw_deg": yaw_deg}
+        adapter.objects["station"] = SimpleNamespace(aabb_center=torch.tensor([*goal, .5]))
+        adapter.pinch = lambda: self.position.copy()
+        adapter.env.scene.trav_map = SimpleNamespace(
+            get_shortest_path=lambda *args, **kwargs: (torch.tensor(path), 1.))
+        trace = []
+
+        def step(speed, angular):
+            self.integrate(speed, angular)
+            adapter.step_count += 1
+            trace.append([*self.position[:2], self.yaw])
+
+        self.perform("navigate", {"target": "station"}, step)
+        np.testing.assert_allclose(self.position[:2], goal, atol=.011)
+        self.assertAlmostEqual(self.yaw, math.radians(yaw_deg), delta=.012)
+        self.assertEqual(self.commands[-1], (0., 0.))
+        return np.array(trace)
+
+    def test_straight_aisle_does_not_chase_grid_centers_or_brake_between_them(self):
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                path = [(0., 0.)] + [(direction * i * .25, -.025) for i in range(1, 6)]
+                trace = self.navigate_path([*path, (direction * 1.64, 0.)], loaded=True)
+                self.assertLess(np.max(np.abs(trace[:, 2])), math.radians(1.))
+                cruise = np.array(self.commands)[(.35 < abs(trace[:, 0])) & (abs(trace[:, 0]) < 1.25), 0]
+                self.assertGreater(np.min(direction * cruise), .15)
+                self.assertLess(np.ptp(cruise), .02)
+
+    def test_navigation_ramps_through_start_brake_and_final_alignment(self):
+        self.navigate_path([(0., 0.), (-.65, 0.)], yaw_deg=30., loaded=True)
+        changes = np.abs(np.diff([(0., 0.), *self.commands], axis=0))
+        self.assertLessEqual(changes[:, 0].max(), .03)
+        self.assertLessEqual(changes[:, 1].max(), .12)
+
+    def test_sample_beyond_dock_does_not_introduce_a_turn_on_reverse_approach(self):
+        # OG truncates map indices. The last sample can land beyond the physical goal.
+        trace = self.navigate_path([(1.22, 0.), (.925, -.025), (.675, -.025), (.425, -.025)],
+                                   goal=(.468, 0.), loaded=True)
+        self.assertLess(np.max(np.abs(trace[:, 2])), math.radians(1.))
+
+    def test_navigation_preserves_a_real_turn(self):
+        trace = self.navigate_path([(0., 0.), (.5, 0.), (.5, .6)], yaw_deg=90.)
+        self.assertLess(np.linalg.norm(trace[:, :2] - [.5, 0.], axis=1).min(), .10)
+        self.assertLessEqual(np.abs(np.diff(self.commands, axis=0))[:, 1].max(), .12)
+
     def test_signed_distance_uses_initial_forward_axis(self):
         for distance in (.20, -.20, .10, -.10):
             with self.subTest(distance=distance):

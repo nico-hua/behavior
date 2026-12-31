@@ -40,11 +40,12 @@ def load_plugin(controller: str) -> RobotPlugin:
     """Resolve a trusted project plugin without importing any physics dependencies."""
     if not re.fullmatch(r"[a-z][a-z0-9_]*", controller):
         raise ValueError(f"Invalid controller name: {controller}")
-    module = f"{controller}_vlm_agent.plugin"
+    package = f"robot_agents.{controller}_vlm_agent"
+    module = f"{package}.plugin"
     try:
         plugin = getattr(import_module(module), "PLUGIN", None)
     except ModuleNotFoundError as exc:
-        if exc.name not in (module, module.split(".")[0]):
+        if exc.name not in (package, module):
             raise
         raise ValueError(f"Missing robot plugin {module}") from exc
     if not isinstance(plugin, RobotPlugin) or not callable(plugin.create_adapter):

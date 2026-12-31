@@ -13,7 +13,7 @@ URDF = ROOT / "BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/franka/franka
 class PandaMotionTests(unittest.TestCase):
     def setUp(self):
         import numpy as np
-        from franka_vlm_agent.robot.motion import PandaIK
+        from robot_agents.franka_vlm_agent.robot.motion import PandaIK
 
         self.ik = PandaIK(URDF)
         self.scene = load_scene(ROOT / "configs/scenes/high_shelf_transfer.yaml")
@@ -21,7 +21,7 @@ class PandaMotionTests(unittest.TestCase):
 
     def test_side_grasp_route_and_return(self):
         import numpy as np
-        from franka_vlm_agent.robot.motion import SIDE
+        from robot_agents.franka_vlm_agent.robot.motion import SIDE
 
         origin = np.array(self.scene.robots["franka_1"]["position"])
         shelf, table = (self.scene.objects[k]["simulation"] for k in ("high_shelf", "handoff_table"))

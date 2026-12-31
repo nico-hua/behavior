@@ -17,7 +17,7 @@ except ModuleNotFoundError as exc:
 
 
 def _load_adapter():
-    spec = find_spec("stretch_vlm_agent.robot.adapter")
+    spec = find_spec("robot_agents.stretch_vlm_agent.robot.adapter")
     module = module_from_spec(spec)
     states = SimpleNamespace(TRUE=True, FALSE=False, UNKNOWN=None)
     controller = SimpleNamespace(IsGraspingState=states)

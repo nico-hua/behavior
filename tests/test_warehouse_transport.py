@@ -6,8 +6,8 @@ from behavior_runtime.config import load_scene
 from behavior_runtime.coordination import ReleaseCheck, validate_checkpoints
 from behavior_runtime.placement import validate_placements
 from central_planner.fleet import Plan
-from freight_vlm_agent.robot.adapter import FreightAdapter
-from freight_vlm_agent.robot.drive import MAX_ACCELERATION, drive_command
+from robot_agents.freight_vlm_agent.robot.adapter import FreightAdapter
+from robot_agents.freight_vlm_agent.robot.drive import MAX_ACCELERATION, drive_command
 from robot_agent.skills import function_tools, validate_action
 
 

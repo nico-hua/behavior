@@ -7,7 +7,7 @@
       "model": "stretch",
       "description": "Rs_int 房间的 robot_1",
       "url": "http://127.0.0.1:18765",
-      "evidence_dir": "../stretch_vlm_agent/records/tasks"
+      "evidence_dir": "../robot_agents/stretch_vlm_agent/records/tasks"
     }
   ],
   "models": {

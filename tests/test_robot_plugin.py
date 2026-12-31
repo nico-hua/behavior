@@ -13,6 +13,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 import yaml
 
+import robot_agents
 from behavior_runtime import ROOT
 from behavior_runtime.config import DEFAULT_SCENE, Profile, load_scene, read_yaml
 from behavior_runtime.runtime import make_workers
@@ -58,7 +59,7 @@ scene = load_scene("configs/scenes/high_shelf_transfer.yaml")
 workers = make_workers(scene, None, "http://sim")
 assert len(workers) == 2
 assert not {"omnigibson", "agent", "api", "robot",
-            "franka_vlm_agent.robot.adapter", "stretch_vlm_agent.robot.adapter"} & sys.modules.keys()
+            "robot_agents.franka_vlm_agent.robot.adapter", "robot_agents.stretch_vlm_agent.robot.adapter"} & sys.modules.keys()
 """
         subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, check=True)
 
@@ -94,8 +95,8 @@ assert not {"omnigibson", "agent", "api", "robot",
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        package = root / "scanner_vlm_agent"
-        package.mkdir()
+        package = root / "robot_agents" / "scanner_vlm_agent"
+        package.mkdir(parents=True)
         (package / "__init__.py").touch()
         (package / "instructions.md").write_text("Scanner operator", encoding="utf-8")
         (package / "plugin.py").write_text("""
@@ -129,9 +130,9 @@ skills:
         path = root / "scene.yaml"
         path.write_text(yaml.safe_dump(layout), encoding="utf-8")
         self.addCleanup(load_plugin.cache_clear)
-        self.addCleanup(sys.modules.pop, "scanner_vlm_agent.plugin", None)
-        self.addCleanup(sys.modules.pop, "scanner_vlm_agent", None)
-        with patch.object(sys, "path", [str(root), *sys.path]):
+        self.addCleanup(sys.modules.pop, "robot_agents.scanner_vlm_agent.plugin", None)
+        self.addCleanup(sys.modules.pop, "robot_agents.scanner_vlm_agent", None)
+        with patch.object(robot_agents, "__path__", [str(package.parent), *robot_agents.__path__]):
             scene = load_scene(path, types=root)
         config = AgentConfig("http://vlm", "test", "test", max_steps=2)
         worker = make_workers(scene, config, "http://sim")["unit"]

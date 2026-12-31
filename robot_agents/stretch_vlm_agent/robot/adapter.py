@@ -45,6 +45,8 @@ class StretchAdapter:
         self.q[5:] = 0
         self.grip = 1.0
         self.base_cmd = (0.0, 0.0)
+        self.control_dt = 1. / scene.layout["environment"]["action_frequency"]
+        self.map_resolution = scene.layout["scene"]["simulation"].get("trav_map_resolution", .05)
 
     def capture_controls(self):
         """FleetReset takes an independent copy of these startup targets."""
@@ -152,12 +154,25 @@ class StretchAdapter:
         raise TimeoutError(f"Head failed to settle, measured {torch.rad2deg(measured).tolist()} degrees, "
                            f"expected {torch.rad2deg(goal).tolist()}")
 
+    def _navigation_command(self, speed=0., angular=0.):
+        """Limit normal navigation accelerations only. A safety hold must brake immediately."""
+        def ramp(current, target, acceleration):
+            limit = acceleration * self.control_dt
+            return max(current - limit, min(current + limit, target))
+
+        v, w = self.base_cmd
+        return self.command(ramp(v, speed, .6), ramp(w, angular, 3.))
+
     def drive(self, dest, final=False):
-        for _ in range(220):
+        # A straight segment can span the full route. The executor still bounds the whole skill.
+        for _ in range(600):
             pos, yaw = self.base_pose()
             delta = dest - pos[:2]
             dist = float(np.linalg.norm(delta))
             if dist < (.011 if final else .095):
+                if final and any(self.base_cmd):
+                    yield self._navigation_command()
+                    continue
                 return
             err = wrap(math.atan2(delta[1], delta[0]) - yaw)
             # Approach a nearby point in reverse when it lies behind the axle.
@@ -165,24 +180,35 @@ class StretchAdapter:
             if abs(err) > math.pi / 2:
                 direction = -1
                 err = wrap(err + math.pi)
-            speed = direction * float(np.clip(1.7 * dist, .115, .34)) * max(0., math.cos(err))
+            # Retain the measured wheel breakaway speed for the last few centimetres.
+            cruise = .22 if self.grip < 0. else .30
+            speed = direction * min(cruise, max(.115, 1.7 * dist)) * max(0., math.cos(err))
             if self.step_count % 50 == 0:
                 wheels = self.robot.get_joint_velocities()[self.robot.base_control_idx].tolist()
                 print("DRIVE", self.step_count, "xy", pos[:2].tolist(), "waypoint", dest.tolist(),
                       "yaw", yaw, "wheel_qvel", wheels, "twist", self.base_cmd, flush=True)
-            yield self.command(speed if abs(err) < .7 else 0., float(np.clip(2.8*err, -1., 1.)))
+            # Near the goal, avoid amplifying millimetres of lateral error into a sharp turn.
+            steer = err * min(1., dist / .10) if abs(err) < .7 else err
+            yield self._navigation_command(speed if abs(err) < .7 else 0., float(np.clip(2.8*steer, -1., 1.)))
         raise RuntimeError(f"Base failed to reach waypoint {dest.tolist()} from {self.base_pose()[0].tolist()}")
 
     def orient(self, target_yaw):
-        for _ in range(120):
-            err = wrap(target_yaw - self.base_pose()[1])
+        previous = self.base_pose()[1]
+        for _ in range(180):
+            yaw = self.base_pose()[1]
+            err = wrap(target_yaw - yaw)
+            # Use breakaway speed only while nearly stationary. Check yaw again after braking.
+            minimum = .46 if abs(wrap(yaw - previous)) < .002 else .25
+            previous = yaw
             if abs(err) < .012:
-                return
-            # Low wheel targets fall below the measured breakaway velocity.
-            omega = math.copysign(float(np.clip(3.2 * abs(err), .46, .85)), err)
+                if not any(self.base_cmd):
+                    return
+                yield self._navigation_command()
+                continue
+            omega = math.copysign(min(.85, max(minimum, 3.2 * abs(err))), err)
             if self.step_count % 30 == 0:
                 print("ALIGN", self.step_count, "yaw_error", err, "command", omega, flush=True)
-            yield self.command(0., omega)
+            yield self._navigation_command(0., omega)
         raise RuntimeError("Base yaw did not converge")
 
     def adjust_base(self, *, distance_m=0., angle_deg=0.):
@@ -249,6 +275,23 @@ class StretchAdapter:
         finally:
             self.base_cmd = (0., 0.)
 
+    def _intermediate_points(self, path, start, dest):
+        """Keep real bends, ignoring grid offsets along a straight aisle."""
+        # The exact workstation pose replaces samples near the dock. A quantized
+        # final sample can be *past* it, so discard those before testing straightness.
+        via = path[1:]
+        via = via[np.linalg.norm(via - dest, axis=1) > .20]
+        segment = dest - start
+        length_sq = segment @ segment
+        if not len(via) or length_sq == 0.:
+            return via
+        fraction = np.clip((via - start) @ segment / length_sq, 0., 1.)
+        closest = start + fraction[:, None] * segment
+        deviation = np.linalg.norm(via - closest, axis=1)
+        if np.all(deviation <= self.map_resolution / math.sqrt(2.)):
+            return ()
+        return via
+
     def navigate(self, target):
         if target not in self.approaches:
             raise ValueError(f"Unknown navigation station {target!r}")
@@ -270,9 +313,8 @@ class StretchAdapter:
             raise RuntimeError(f"No traversable path to {dest.tolist()}")
         points = xyz(path)
         self.phase_at("track_waypoints")
-        for p in points[1:]:
-            if np.linalg.norm(p - dest) > .20:
-                yield from self.drive(p)
+        for p in self._intermediate_points(points, pos[:2], dest):
+            yield from self.drive(p)
         yield from self.drive(dest, final=True)
         self.phase_at("align")
         yield from self.orient(target_yaw)

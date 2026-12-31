@@ -2,14 +2,14 @@
 
 首次接入请阅读[新增机器人型号的 VLM Agent](add-robot-vlm-agent.md)，其中包含完整的配置、提示词、工具和验证命令。
 
-在仓库根目录运行多机服务时，中心为每个机器人 ID 创建一个 [VLMWorker](../robot_agent/worker.py)。型号插件只提供该型号的提示词、动作签名、可见反馈和仿真适配器工厂。两台同型号机器人共享插件定义，各自持有相机、工作区、任务上下文和执行队列。
+在仓库根目录运行多机服务时，中心为每个机器人 ID 创建一个 [VLMWorker](../robot_agent/worker.py)。公共逻辑位于 [robot_agent/](../robot_agent/)，各型号插件位于 [robot_agents/](../robot_agents/)。型号插件提供提示词、动作签名、可见反馈和仿真适配器工厂。两台同型号机器人共享插件定义，各自持有相机、工作区、任务上下文和执行队列。
 
 ## 从哪里开始改
 
 | 目标 | 修改位置 |
 | --- | --- |
 | 再放一台已有型号的机器人 | 在场景 YAML 的 `robots` 增加实例，指定独立的 `id`、出生位置和可选的 `workspace` |
-| 修改某型号的操作策略 | 修改对应的 [Stretch 提示词](../stretch_vlm_agent/agent/prompts/assigned.md) 或 [Franka 提示词](../franka_vlm_agent/agent/prompts/assigned.md) |
+| 修改某型号的操作策略 | 修改对应的 [Stretch 提示词](../robot_agents/stretch_vlm_agent/agent/prompts/assigned.md) 或 [Franka 提示词](../robot_agents/franka_vlm_agent/agent/prompts/assigned.md) |
 | 调整工具说明、可用子集和数值范围 | 修改 `configs/robot_types/<type>/skills.yaml`，同时检查物理控制器的安全范围 |
 | 新增物理动作 | 在型号的 `plugin.py` 声明签名，在 `skills.yaml` 暴露工具，在适配器 `execute_skill` 实现动作 |
 | 修改所有机器人的工具循环、取消和上报 | [loop.py](../robot_agent/loop.py) 和 [worker.py](../robot_agent/worker.py) |
@@ -18,7 +18,7 @@
 
 ## 一次任务如何执行
 
-1. [load_scene](../behavior_runtime/config.py) 按实例的 `type` 加载型号目录里的 `robot.yaml`、`skills.yaml`。根据 `implementation.controller` 选择 `<controller>_vlm_agent.plugin` 中的 `PLUGIN`。同一控制器可供多个型号配置复用。插件属于受信任的项目代码，场景文件只选择已安装的型号。
+1. [load_scene](../behavior_runtime/config.py) 按实例的 `type` 加载型号目录里的 `robot.yaml`、`skills.yaml`。根据 `implementation.controller` 选择 `robot_agents.<controller>_vlm_agent.plugin` 中的 `PLUGIN`。同一控制器可供多个型号配置复用。插件属于受信任的项目代码，场景文件只选择已安装的型号。
 2. [技能校验](../robot_agent/skills.py) 在启动前检查工具名、参数名、物体角色、必填项和数值范围。中心规划器读取场景和型号能力，Worker 根据实例工作区生成工具。缺少可选物体时会移除相关参数，缺少必需物体时会隐藏对应工具。
 3. [运行时](../behavior_runtime/runtime.py) 为每个实例创建 Worker。每个 DAG 节点开始时独立创建会话消息、动作客户端和 `report_task_result` 工具，附带当前 `task_id`。型号提示词只需描述自身的操作能力、限制和成功判据。任务身份、上报格式、前置结果和场景信息由公共代码注入。
 4. Worker 读取配置的所有 RGB 相机，调用 VLM，校验工具参数并提交一个动作。仿真端再次执行相同的参数校验，检查工作区、物体占用和夹持状态。[执行器](../behavior_runtime/sim/executor.py) 驱动适配器逐帧生成命令，所有机器人共用一个物理时钟。动作完成后，模型只看到允许公开的反馈字段和新画面。
@@ -26,7 +26,7 @@
 
 ## 工具和仿真协议
 
-当前参数支持 `number` 和 `object_ref`。引用物体时在 YAML 和插件中声明相同的角色，例如 `surface`、`graspable`、`navigation_station` 或 `container`，具体 ID 来自场景。可选参数在 `ToolSpec.optional` 声明，最少参数数目使用 `min_parameters`，参见 [Stretch 的 look](../stretch_vlm_agent/plugin.py)。
+当前参数支持 `number` 和 `object_ref`。引用物体时在 YAML 和插件中声明相同的角色，例如 `surface`、`graspable`、`navigation_station` 或 `container`，具体 ID 来自场景。可选参数在 `ToolSpec.optional` 声明，最少参数数目使用 `min_parameters`，参见 [Stretch 的 look](../robot_agents/stretch_vlm_agent/plugin.py)。
 
 将 Isaac Sim、OmniGibson 和运动学依赖放在适配器侧，延迟到仿真进程创建实例时导入。控制进程和场景检查只加载插件声明。不要在共享插件内保存具体机器人的关节状态、任务 ID 或图像。
 
@@ -34,7 +34,7 @@
 
 ### 仿真适配器
 
-参考 [固定机械臂](../franka_vlm_agent/robot/adapter.py) 和 [移动机器人](../stretch_vlm_agent/robot/adapter.py)。
+参考 [固定机械臂](../robot_agents/franka_vlm_agent/robot/adapter.py) 和 [移动机器人](../robot_agents/stretch_vlm_agent/robot/adapter.py)。
 
 | 接口 | 约定 |
 | --- | --- |

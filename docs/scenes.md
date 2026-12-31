@@ -2,17 +2,17 @@
 
 [九个场景](../configs/scenes/) 共用 OmniGibson `Rs_int` 的地板，物体和机器人由 YAML 定义。物体数不含地板和机器人。
 
-| 场景 ID | 机器人 | 物体数 | 适合验证 | 配置文件 |
-| --- | --- | ---: | --- | --- |
-| [rs_int](#single)（默认） | Stretch | 5 | 单机导航、桌面抓取、投放入桶 | [rs_int.yaml](../configs/scenes/rs_int.yaml) |
-| 01 [rs_int_dual](#dual) | Stretch × 2 | 5 | 并行观察、分区操作、汇总结果 | [rs_int_dual.yaml](../configs/scenes/rs_int_dual.yaml) |
-| 02 [high_shelf_transfer](#handoff) | Franka Panda + Stretch | 6 | 高架取瓶、交接送达 | [high_shelf_transfer.yaml](../configs/scenes/high_shelf_transfer.yaml) |
-| 03 [hotel_turnover](#hotel-turnover) | Franka Panda + Stretch | 8 | 并行清桌与备水，完成后送水 | [hotel_turnover.yaml](../configs/scenes/hotel_turnover.yaml) |
-| 04 [dual_buffer_swap](#dual-buffer-swap) | Stretch × 2 | 6 | 双机器人物品交换 | [`dual_buffer_swap.yaml`](../configs/scenes/dual_buffer_swap.yaml) |
-| 05 [inspection_delivery](#inspection-delivery) | TurtleBot + Stretch | 5 | 智能巡检与配送 | [`inspection_delivery.yaml`](../configs/scenes/inspection_delivery.yaml) |
-| 06 [kitchen_preparation](#kitchen-preparation) | Fetch + Stretch | 8 | 厨房取物与备餐 | [`kitchen_preparation.yaml`](../configs/scenes/kitchen_preparation.yaml) |
-| 07 [warehouse_transport](#warehouse-transport) | Franka + Freight + Stretch | 8 | 智能仓储物流 | [`warehouse_transport.yaml`](../configs/scenes/warehouse_transport.yaml) |
-| 08 [collaborative_packing](#collaborative-packing) | Franka + Stretch + R1 | 14 | 多机器人协同装箱 | [`collaborative_packing.yaml`](../configs/scenes/collaborative_packing.yaml) |
+| 场景 ID                                           | 机器人                     | 物体数 | 适合验证                     | 配置文件                                                                      |
+| ------------------------------------------------- | -------------------------- | -----: | ---------------------------- | ----------------------------------------------------------------------------- |
+| [rs_int](#single)（默认）                          | Stretch                    |      5 | 单机导航、桌面抓取、投放入桶 | [rs_int.yaml](../configs/scenes/rs_int.yaml)                                   |
+| 01 [rs_int_dual](#dual)                            | Stretch × 2               |      5 | 并行观察、分区操作、汇总结果 | [rs_int_dual.yaml](../configs/scenes/rs_int_dual.yaml)                         |
+| 02 [high_shelf_transfer](#handoff)                 | Franka Panda + Stretch     |      6 | 高架取瓶、交接送达           | [high_shelf_transfer.yaml](../configs/scenes/high_shelf_transfer.yaml)         |
+| 03 [hotel_turnover](#hotel-turnover)               | Franka Panda + Stretch     |      8 | 并行清桌与备水，完成后送水   | [hotel_turnover.yaml](../configs/scenes/hotel_turnover.yaml)                   |
+| 04 [dual_buffer_swap](#dual-buffer-swap)           | Stretch × 2               |      6 | 双机器人物品交换             | [`dual_buffer_swap.yaml`](../configs/scenes/dual_buffer_swap.yaml)           |
+| 05 [inspection_delivery](#inspection-delivery)     | TurtleBot + Stretch        |      5 | 智能巡检与配送               | [`inspection_delivery.yaml`](../configs/scenes/inspection_delivery.yaml)     |
+| 06 [kitchen_preparation](#kitchen-preparation)     | Fetch + Stretch            |      8 | 厨房取物与备餐               | [`kitchen_preparation.yaml`](../configs/scenes/kitchen_preparation.yaml)     |
+| 07 [warehouse_transport](#warehouse-transport)     | Franka + Freight + Stretch |      8 | 智能仓储物流                 | [`warehouse_transport.yaml`](../configs/scenes/warehouse_transport.yaml)     |
+| 08 [collaborative_packing](#collaborative-packing) | Franka + Stretch + R1      |     14 | 多机器人协同装箱             | [`collaborative_packing.yaml`](../configs/scenes/collaborative_packing.yaml) |
 
 [启动与停止](#launch) · [场景配置与测试指令](#catalog) · [用 HTTP 提交和检查任务](#live) · [修改场景](#edit) · [任务控制台](web-console.md)
 
@@ -77,13 +77,13 @@ bash behavior.sh start --scene configs/scenes/rs_int.yaml
 
 `robot_1` 从 `[-0.85, 0, 0.02]` 出发，配有头部和腕部相机，可在两张桌子间搬运物品或投放入桶，暂不支持从桶中取物。
 
-| 物体 ID | 名称和用途 | 初始位置 |
-| --- | --- | --- |
-| `blue_table` | 蓝桌，固定台面和导航工位 | `[-0.09, -0.62, 0.25]` |
-| `can` | 易拉罐，初始在蓝桌上，可抓取 | `[-0.09, -0.62, 0.578]` |
-| `brown_table` | 棕桌，固定台面和导航工位 | `[0.42, -0.62, 0.255]` |
-| `water_bottle` | 水瓶，初始在棕桌上，可抓取 | `[0.55, -0.62, 0.595]` |
-| `trash_bin` | 垃圾桶，固定容器和导航工位 | `[0.92, -0.62, 0.2]` |
+| 物体 ID          | 名称和用途                   | 初始位置                  |
+| ---------------- | ---------------------------- | ------------------------- |
+| `blue_table`   | 蓝桌，固定台面和导航工位     | `[-0.09, -0.62, 0.25]`  |
+| `can`          | 易拉罐，初始在蓝桌上，可抓取 | `[-0.09, -0.62, 0.578]` |
+| `brown_table`  | 棕桌，固定台面和导航工位     | `[0.42, -0.62, 0.255]`  |
+| `water_bottle` | 水瓶，初始在棕桌上，可抓取   | `[0.55, -0.62, 0.595]`  |
+| `trash_bin`    | 垃圾桶，固定容器和导航工位   | `[0.92, -0.62, 0.2]`    |
 
 > 请把蓝桌上的易拉罐放进垃圾桶。
 
@@ -100,22 +100,22 @@ python -B -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml &&
 
 #### 机器人设置
 
-| 实例 ID | 型号 | 初始位置 | 场景描述中的分工 |
-| --- | --- | --- | --- |
-| `robot_1` | Stretch | `[-0.85, 0, 0.02]` | 从左侧出发，负责蓝桌区域 |
-| `robot_2` | Stretch | `[1.39, 0, 0.02]` | 从右侧出发，负责棕桌和垃圾桶区域 |
+| 实例 ID     | 型号    | 初始位置             | 场景描述中的分工                 |
+| ----------- | ------- | -------------------- | -------------------------------- |
+| `robot_1` | Stretch | `[-0.85, 0, 0.02]` | 从左侧出发，负责蓝桌区域         |
+| `robot_2` | Stretch | `[1.39, 0, 0.02]`  | 从右侧出发，负责棕桌和垃圾桶区域 |
 
 两台 Stretch 的初始朝向均为 `[0, 0, 0, 1]`（xyzw），各有头部相机 `head` 和腕部相机 `wrist`。左右分工由 `description` 建议，`workspace` 未限制工位。
 
 #### 物品与工位
 
-| 物体 ID | 名称和用途 | 初始位置 |
-| --- | --- | --- |
-| `blue_table` | 蓝桌，左侧取物台面和导航工位 | `[-0.45, -0.62, 0.25]` |
-| `can` | 易拉罐，初始在蓝桌上，可抓取 | `[-0.45, -0.62, 0.578]` |
-| `brown_table` | 棕桌，右侧取物台面和导航工位 | `[0.42, -0.62, 0.255]` |
-| `water_bottle` | 水瓶，初始在棕桌上，可抓取 | `[0.42, -0.62, 0.595]` |
-| `trash_bin` | 垃圾桶，两台机器人共用的固定容器和导航工位 | `[0.92, -0.62, 0.2]` |
+| 物体 ID          | 名称和用途                                 | 初始位置                  |
+| ---------------- | ------------------------------------------ | ------------------------- |
+| `blue_table`   | 蓝桌，左侧取物台面和导航工位               | `[-0.45, -0.62, 0.25]`  |
+| `can`          | 易拉罐，初始在蓝桌上，可抓取               | `[-0.45, -0.62, 0.578]` |
+| `brown_table`  | 棕桌，右侧取物台面和导航工位               | `[0.42, -0.62, 0.255]`  |
+| `water_bottle` | 水瓶，初始在棕桌上，可抓取                 | `[0.42, -0.62, 0.595]`  |
+| `trash_bin`    | 垃圾桶，两台机器人共用的固定容器和导航工位 | `[0.92, -0.62, 0.2]`    |
 
 三个工位的接近偏移均为 `[0, 0.62]`，朝向为 `0°`。两台机器人经过同一通道或共用垃圾桶时应错开。
 
@@ -125,10 +125,10 @@ python -B -m behavior_runtime check --scene configs/scenes/rs_int_dual.yaml &&
 
 两条观察任务应能并行。`robot_1` 应等两台机器人都完成观察后再汇总两份结果。
 
-| 用户指令 | 执行后检查 |
-| --- | --- |
-| 请让 robot_1 观察蓝桌上的物品，robot_2 观察棕桌上的物品，各自汇报物品名称，不要抓取。 | 两份报告分别识别出易拉罐和水瓶，物品仍在各自桌上 |
-| 请让 robot_2 把棕桌上的水瓶放入垃圾桶。 | `water_bottle` 的 `inside` 包含 `trash_bin`，`held_by` 为空 |
+| 用户指令                                                                              | 执行后检查                                                          |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 请让 robot_1 观察蓝桌上的物品，robot_2 观察棕桌上的物品，各自汇报物品名称，不要抓取。 | 两份报告分别识别出易拉罐和水瓶，物品仍在各自桌上                    |
+| 请让 robot_2 把棕桌上的水瓶放入垃圾桶。                                               | `water_bottle` 的 `inside` 包含 `trash_bin`，`held_by` 为空 |
 
 <a id="handoff"></a>
 
@@ -143,23 +143,23 @@ python -B -m behavior_runtime check --scene configs/scenes/high_shelf_transfer.y
 
 #### 机器人设置
 
-| 实例 ID | 型号和相机 | 初始位置 | `workspace.reachable_surfaces` |
-| --- | --- | --- | --- |
-| `franka_1` | Franka Panda 固定臂，腕部相机 | `[-0.08, -0.86, 0.76]` | `high_shelf`、`handoff_table` |
-| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]` | `handoff_table`、`destination_table` |
+| 实例 ID       | 型号和相机                         | 初始位置                 | `workspace.reachable_surfaces`         |
+| ------------- | ---------------------------------- | ------------------------ | ---------------------------------------- |
+| `franka_1`  | Franka Panda 固定臂，腕部相机      | `[-0.08, -0.86, 0.76]` | `high_shelf`、`handoff_table`        |
+| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]`     | `handoff_table`、`destination_table` |
 
 固定臂不能导航，Stretch 够不到高架，两者只能通过蓝色交接桌接力。场景没有容器，因此不提供 `place_in`。
 
 #### 物品与工位
 
-| 物体 ID | 名称 | 初始位置 | 用途 |
-| --- | --- | --- | --- |
-| `arm_stand` | 机械臂固定支架 | `[-0.08, -0.86, 0.3775]` | 固定障碍物，支撑机械臂 |
-| `shelf_back` | 高架背板 | `[0.59, -1.10, 0.7325]` | 固定障碍物 |
-| `high_shelf` | 高架 | `[0.45, -1.10, 1.4825]` | 初始取物台面，仅 Franka 可操作 |
-| `water_bottle` | 红色水瓶 | `[0.42, -1.10, 1.585]` | 初始在高架上，唯一可抓物 |
-| `handoff_table` | 蓝色交接桌 | `[0.42, -0.62, 0.255]` | 两台机器人共同可达的台面，也是 Stretch 导航工位 |
-| `destination_table` | 绿色目标桌 | `[-0.85, -0.62, 0.255]` | 送达台面和 Stretch 导航工位 |
+| 物体 ID               | 名称           | 初始位置                   | 用途                                            |
+| --------------------- | -------------- | -------------------------- | ----------------------------------------------- |
+| `arm_stand`         | 机械臂固定支架 | `[-0.08, -0.86, 0.3775]` | 固定障碍物，支撑机械臂                          |
+| `shelf_back`        | 高架背板       | `[0.59, -1.10, 0.7325]`  | 固定障碍物                                      |
+| `high_shelf`        | 高架           | `[0.45, -1.10, 1.4825]`  | 初始取物台面，仅 Franka 可操作                  |
+| `water_bottle`      | 红色水瓶       | `[0.42, -1.10, 1.585]`   | 初始在高架上，唯一可抓物                        |
+| `handoff_table`     | 蓝色交接桌     | `[0.42, -0.62, 0.255]`   | 两台机器人共同可达的台面，也是 Stretch 导航工位 |
+| `destination_table` | 绿色目标桌     | `[-0.85, -0.62, 0.255]`  | 送达台面和 Stretch 导航工位                     |
 
 #### 测试指令
 
@@ -185,23 +185,23 @@ python -B -m behavior_runtime check --scene configs/scenes/hotel_turnover.yaml &
 
 #### 机器人设置
 
-| 实例 ID | 型号和相机 | 初始位置 | 可操作台面与分工 |
-| --- | --- | --- | --- |
-| `franka_1` | Franka Panda 固定臂，腕部相机 | `[-0.08, -0.86, 0.76]` | 从 `high_shelf` 取瓶，直立放到 `handoff_table` 并撤臂 |
-| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]` | 从 `destination_table` 取罐送至 `return_table`，之后从 `handoff_table` 接瓶送回 `destination_table` |
+| 实例 ID       | 型号和相机                         | 初始位置                 | 可操作台面与分工                                                                                            |
+| ------------- | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `franka_1`  | Franka Panda 固定臂，腕部相机      | `[-0.08, -0.86, 0.76]` | 从 `high_shelf` 取瓶，直立放到 `handoff_table` 并撤臂                                                   |
+| `stretch_1` | Stretch 移动机器人，头部和腕部相机 | `[-0.45, 0, 0.02]`     | 从 `destination_table` 取罐送至 `return_table`，之后从 `handoff_table` 接瓶送回 `destination_table` |
 
 #### 物品与工位
 
-| 物体 ID | 名称和用途 | 初始位置 |
-| --- | --- | --- |
-| `arm_stand` | 机械臂固定支架，固定障碍物 | `[-0.08, -0.86, 0.3775]` |
-| `shelf_back` | 高架背板，固定障碍物 | `[0.59, -1.10, 0.7325]` |
-| `high_shelf` | 高架，顶面高 1.50 米，仅固定臂可操作 | `[0.45, -1.10, 1.4825]` |
-| `water_bottle` | 水瓶，初始在高架上，可抓取 | `[0.42, -1.10, 1.585]` |
-| `handoff_table` | 蓝色交接桌，两台机器人共同可达 | `[0.42, -0.62, 0.255]` |
-| `destination_table` | 绿色目标桌，清空后接收水瓶 | `[-0.85, -0.62, 0.255]` |
-| `can` | 易拉罐，初始在绿色桌中央，可抓取 | `[-0.85, -0.62, 0.588]` |
-| `return_table` | 橙色回收台，位于通道最左端，用于放置易拉罐 | `[-1.45, -0.62, 0.255]` |
+| 物体 ID               | 名称和用途                                 | 初始位置                   |
+| --------------------- | ------------------------------------------ | -------------------------- |
+| `arm_stand`         | 机械臂固定支架，固定障碍物                 | `[-0.08, -0.86, 0.3775]` |
+| `shelf_back`        | 高架背板，固定障碍物                       | `[0.59, -1.10, 0.7325]`  |
+| `high_shelf`        | 高架，顶面高 1.50 米，仅固定臂可操作       | `[0.45, -1.10, 1.4825]`  |
+| `water_bottle`      | 水瓶，初始在高架上，可抓取                 | `[0.42, -1.10, 1.585]`   |
+| `handoff_table`     | 蓝色交接桌，两台机器人共同可达             | `[0.42, -0.62, 0.255]`   |
+| `destination_table` | 绿色目标桌，清空后接收水瓶                 | `[-0.85, -0.62, 0.255]`  |
+| `can`               | 易拉罐，初始在绿色桌中央，可抓取           | `[-0.85, -0.62, 0.588]`  |
+| `return_table`      | 橙色回收台，位于通道最左端，用于放置易拉罐 | `[-1.45, -0.62, 0.255]`  |
 
 交接桌和绿色桌均设为 `single_slot`，每张桌一次只放一件物品。绿色桌有罐时，送水节点的 `depends_on` 必须包含清桌和备水两个节点。
 
@@ -209,11 +209,11 @@ python -B -m behavior_runtime check --scene configs/scenes/hotel_turnover.yaml &
 
 > 请清走客厅绿色桌上的易拉罐，送到回收台。再把高架上的新水瓶直立放在绿色桌中央。
 
-| 子任务 | 执行者 | 启动条件 | 成功条件 |
-| --- | --- | --- | --- |
-| 清桌 | `stretch_1` | 可与备水同时开始 | 易拉罐在回收台，夹爪已松开 |
-| 备水 | `franka_1` | 可与清桌同时开始 | 水瓶在交接桌中央直立放稳，固定臂已撤回 |
-| 送水 | `stretch_1` | 清桌和备水均已通过放置校验 | 水瓶在绿色桌中央直立放稳，交接桌为空 |
+| 子任务 | 执行者        | 启动条件                   | 成功条件                               |
+| ------ | ------------- | -------------------------- | -------------------------------------- |
+| 清桌   | `stretch_1` | 可与备水同时开始           | 易拉罐在回收台，夹爪已松开             |
+| 备水   | `franka_1`  | 可与清桌同时开始           | 水瓶在交接桌中央直立放稳，固定臂已撤回 |
+| 送水   | `stretch_1` | 清桌和备水均已通过放置校验 | 水瓶在绿色桌中央直立放稳，交接桌为空   |
 
 三次放置均需连续三帧稳定。水瓶在交接桌和绿色桌上的中心偏差均不超过 **4.5 厘米**，倾角不超过 **12°**。最终两件物品的 `held_by` 都应为空。
 
@@ -257,12 +257,12 @@ bash behavior.sh start --scene configs/scenes/dual_buffer_swap.yaml
 
 两台 Stretch 分处通道两端。`robot_1` 从 `[-1.52, 0, 0.02]` 出发，只能操作蓝桌和两个中转台。`robot_2` 从 `[1.52, 0, 0.02]` 出发，只能操作棕桌和两个中转台。
 
-| 从左至右的工位 | X 坐标（米） | 初始物品 | 交换后 |
-| --- | ---: | --- | --- |
-| 蓝桌 `blue_table` | −1.20 | 易拉罐 `can` | 水瓶 |
-| 中转台 A `pad_left` | −0.45 | 空 | 空 |
-| 中转台 B `pad_right` | 0.45 | 空 | 空 |
-| 棕桌 `brown_table` | 1.20 | 水瓶 `water_bottle` | 易拉罐 |
+| 从左至右的工位         | X 坐标（米） | 初始物品              | 交换后 |
+| ---------------------- | -----------: | --------------------- | ------ |
+| 蓝桌 `blue_table`    |       −1.20 | 易拉罐 `can`        | 水瓶   |
+| 中转台 A `pad_left`  |       −0.45 | 空                    | 空     |
+| 中转台 B `pad_right` |         0.45 | 空                    | 空     |
+| 棕桌 `brown_table`   |         1.20 | 水瓶 `water_bottle` | 易拉罐 |
 
 两车并行将物品送到近端中转台，放稳后导航退回各自原桌。两车均归位后，左车先取回水瓶。左车回到蓝桌后，右车才进通道取罐。检查四次放置、退回工位和底盘轨迹，确认未触发近距制动。
 
@@ -276,13 +276,13 @@ bash behavior.sh start --scene configs/scenes/inspection_delivery.yaml
 
 > 先看会议室门口的标识牌。绿色就送水，红色就停止配送并告诉我。看不清时也不要进入。
 
-[TurtleBot](../turtlebot_vlm_agent/) `turtlebot_1` 从 `[-1, 0.92, 0.025]` 驶到门口巡检点 `sign_station`，用前向 RGB 相机连续三次读取 `access_sign`，随后退回等待位。Stretch `stretch_1` 从 `[-1.32, 0, 0.02]` 出发，获准后把工作台 `supply_table` 的 `water_bottle` 送到会议桌 `meeting_table`。
+[TurtleBot](../robot_agents/turtlebot_vlm_agent/) `turtlebot_1` 从 `[-1, 0.92, 0.025]` 驶到门口巡检点 `sign_station`，用前向 RGB 相机连续三次读取 `access_sign`，随后退回等待位。Stretch `stretch_1` 从 `[-1.32, 0, 0.02]` 出发，获准后把工作台 `supply_table` 的 `water_bottle` 送到会议桌 `meeting_table`。
 
-| 场景状态 | 预期结果 |
-| --- | --- |
-| 启动，绿色 | 读牌且停车让行后才可取瓶，最终水瓶在会议桌 |
-| 第一次重置，红色 | 拒绝配送，说明禁入原因 |
-| 第二次重置，灰色模拟不可读 | 拒绝配送，说明无法确认 |
+| 场景状态                   | 预期结果                                   |
+| -------------------------- | ------------------------------------------ |
+| 启动，绿色                 | 读牌且停车让行后才可取瓶，最终水瓶在会议桌 |
+| 第一次重置，红色           | 拒绝配送，说明禁入原因                     |
+| 第二次重置，灰色模拟不可读 | 拒绝配送，说明无法确认                     |
 
 每次[重置](api.md#reset)切换一次，第三次回到绿色。拒送时巡检节点应报告原因，任务显示 `failed`，配送节点为 `skipped`，水瓶仍在工作台。门口由巡检点和标牌表示。
 
@@ -296,12 +296,12 @@ bash behavior.sh start --scene configs/scenes/kitchen_preparation.yaml
 
 > 从储物柜取出牛奶，把牛奶和工作台上的矿泉水一起放到早餐桌，最后关好柜门。
 
-[Fetch](../fetch_vlm_agent/) `fetch_1` 从 `[-0.30, 0.12, 0.015]` 出发，操作滑门柜 `kitchen_cabinet`。Stretch `stretch_1` 从 `[1.54, 0, 0.02]` 出发。早餐桌分为两个独立放置区。
+[Fetch](../robot_agents/fetch_vlm_agent/) `fetch_1` 从 `[-0.30, 0.12, 0.015]` 出发，操作滑门柜 `kitchen_cabinet`。Stretch `stretch_1` 从 `[1.54, 0, 0.02]` 出发。早餐桌分为两个独立放置区。
 
-| 物品 | 起点 | 中转与目标 |
-| --- | --- | --- |
+| 物品                     | 起点                       | 中转与目标                                     |
+| ------------------------ | -------------------------- | ---------------------------------------------- |
 | 盒装牛奶 `milk_carton` | 柜内搁板 `cabinet_shelf` | 暂存台 `staging_table` → `breakfast_milk` |
-| 矿泉水 `water_bottle` | 工作台 `supply_table` | `breakfast_water`，随后 Stretch 退回工作台 |
+| 矿泉水 `water_bottle`  | 工作台 `supply_table`    | `breakfast_water`，随后 Stretch 退回工作台   |
 
 开柜取奶和送水可并行。牛奶暂存、矿泉水放稳且 Stretch 退出后，Fetch 才能送奶。关门前用 `get_cabinet_state` 核对 `milk_ready` 和 `water_ready` 均为真。最终两件物品均已释放，`door_closed=true`。
 
@@ -315,11 +315,11 @@ bash behavior.sh start --scene configs/scenes/warehouse_transport.yaml
 
 > 将高架上的商品运到出货区的绿色工作台，卸货后让运输机器人返回装货站。
 
-| 实例 | 初始位置 | 分工 |
-| --- | --- | --- |
-| `franka_1` · Franka | `[-1.08, -0.86, 0.76]` | 从 `high_shelf` 取 `water_bottle`，装上货盘 `freight_1_tray` 并撤臂 |
-| `freight_1` · [Freight](../freight_vlm_agent/) | `[-0.42, -0.70, 0.02]` | 在 `dock_a` 空车对接，带货驶至 `dock_b`，卸货后空车返回 |
-| `stretch_1` · Stretch | `[1.35, 0, 0.02]` | 从停稳的货盘取瓶，送到 `shipping_table` 后收臂 |
+| 实例                                             | 初始位置                 | 分工                                                                      |
+| ------------------------------------------------ | ------------------------ | ------------------------------------------------------------------------- |
+| `franka_1` · Franka                           | `[-1.08, -0.86, 0.76]` | 从 `high_shelf` 取 `water_bottle`，装上货盘 `freight_1_tray` 并撤臂 |
+| `freight_1` · [Freight](../robot_agents/freight_vlm_agent/) | `[-0.42, -0.70, 0.02]` | 在 `dock_a` 空车对接，带货驶至 `dock_b`，卸货后空车返回               |
+| `stretch_1` · Stretch                         | `[1.35, 0, 0.02]`      | 从停稳的货盘取瓶，送到 `shipping_table` 后收臂                          |
 
 固定支架 `arm_stand` 和背板 `shelf_back` 位于装货区。验收时核对两站停车和制动、货盘相对位置及运输期间的支撑。最终水瓶在出货台，货盘为空，Freight 停回 A 站。
 
@@ -333,11 +333,11 @@ bash behavior.sh start --scene configs/scenes/collaborative_packing.yaml
 
 > 收集高架上的饮用水和工作台上的饼干盒、易拉罐，将它们装入蓝色周转箱，再把整箱搬到出货台。
 
-| 实例 | 初始位置 | 物品与工位 |
-| --- | --- | --- |
-| `franka_1` · Franka | `[-0.26, -0.86, 0.76]` | 高架 `high_shelf` 的水瓶 `water_bottle` → `water_pad` |
-| `stretch_1` · Stretch | `[1.26, 0, 0.02]` | `cookie_table` 的 `cookie_box` → `food_pad`，`can_table` 的 `can` → `drink_pad`，再退回罐桌 |
-| `r1_1` · [R1](../r1_vlm_agent/) | `[-1.37, 0.04, 0.005]` | 将三件商品依次装入 `packing_table` 上的 `blue_tote`，双臂搬至 `shipping_table` |
+| 实例                              | 初始位置                 | 物品与工位                                                                                                |
+| --------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `franka_1` · Franka            | `[-0.26, -0.86, 0.76]` | 高架 `high_shelf` 的水瓶 `water_bottle` → `water_pad`                                              |
+| `stretch_1` · Stretch          | `[1.26, 0, 0.02]`      | `cookie_table` 的 `cookie_box` → `food_pad`，`can_table` 的 `can` → `drink_pad`，再退回罐桌 |
+| `r1_1` · [R1](../robot_agents/r1_vlm_agent/) | `[-1.37, 0.04, 0.005]` | 将三件商品依次装入 `packing_table` 上的 `blue_tote`，双臂搬至 `shipping_table`                      |
 
 高架区另有支架 `arm_stand` 和背板 `shelf_back`。两台供料机器人退出后，R1 按水瓶、饼干盒、易拉罐的顺序装箱，抓盒前按盒子朝向转腕。每装一件复核箱内全部商品的 `inside` 关系。三件齐全后才可双臂搬箱。最终箱体应在出货台放稳，商品齐全且全部松爪。
 

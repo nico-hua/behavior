@@ -163,7 +163,7 @@ curl -fsS -X PUT "$API/viewer/camera" -H 'Content-Type: application/json' \
 3. 物体实际摆位取自 `simulation.position`。`initial_relations` 的 `on`、`inside` 用于启动和重置校验，需与摆位相符。每次规划重新读取当前的支撑、包含、夹持关系。
 4. `robots` 按实例声明 `id`、`type`、分工说明、`position` 和单位四元数 `orientation`（xyzw）。增加同型号机器人只需新增实例并选择不碰撞的出生位置。双机样例让两台 Stretch 分别负责蓝桌和棕桌。
 5. `configs/robot_types/<type>/robot.yaml` 指定控制器、Agent 实现、相机挂点和仿真参数。[型号技能文件](configs/robot_types/stretch/skills.yaml) 定义技能说明、参数、限制与目标角色。缺少所需角色的技能不会暴露给模型。修改场景或型号后重启。
-6. 已接入 Stretch 和 [Franka Panda](configs/robot_types/franka/skills.yaml)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号通过 [RobotPlugin](robot_agent/plugin.py) 关联提示词、技能和仿真适配器，参见[机器人 Agent 架构](docs/robot-agent.md)和[新型号 VLM Agent 接入教程](docs/add-robot-vlm-agent.md)。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
+6. 各型号的实现集中在 [robot_agents/](robot_agents/)，包括 Fetch、[Franka Panda](configs/robot_types/franka/skills.yaml)、Freight、R1、Stretch 和 TurtleBot。公共逻辑位于 [robot_agent/](robot_agent/)。实例可以通过 `workspace.reachable_surfaces` 声明可操作的台面。新增型号通过 [RobotPlugin](robot_agent/plugin.py) 关联提示词、技能和仿真适配器，参见[机器人 Agent 架构](docs/robot-agent.md)和[新型号 VLM Agent 接入教程](docs/add-robot-vlm-agent.md)。固定臂使用经过标定的侧抓通道。底盘近距保护和资源冲突检查不提供全局多机避障。
 
 ## 调度和追溯
 

@@ -12,11 +12,11 @@ __pycache__/
 .pytest_cache/
 
 # Task archives, session logs, recordings and running processes
-/stretch_vlm_agent/records/
-/stretch_vlm_agent/runtime/
-/stretch_vlm_agent/agent_runs/
-/stretch_vlm_agent/agent_runtime/
-/stretch_vlm_agent/runs/
-/stretch_vlm_agent/recordings/
+/robot_agents/stretch_vlm_agent/records/
+/robot_agents/stretch_vlm_agent/runtime/
+/robot_agents/stretch_vlm_agent/agent_runs/
+/robot_agents/stretch_vlm_agent/agent_runtime/
+/robot_agents/stretch_vlm_agent/runs/
+/robot_agents/stretch_vlm_agent/recordings/
 /records/
 /runtime/

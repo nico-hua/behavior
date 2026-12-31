@@ -240,7 +240,7 @@ flowchart TD
 当前项目[型号目录](../configs/robot_types/)已接入 Stretch、Franka、TurtleBot、Fetch、Freight 和 R1。启用新型号前需检查本体能否加载、相机挂点和控制器是否匹配。
 
 1. 按[新型号接入教程](add-robot-vlm-agent.md)创建 `configs/robot_types/<type>/robot.yaml` 和 `skills.yaml`，声明实际硬件、相机、技能签名及限制。
-2. 在 `<controller>_vlm_agent/plugin.py` 注册插件，提供提示词和仿真适配器。复用[公共机器人 Agent](robot-agent.md)的任务上下文、模型调用和上报流程。先测保持、停止、取消和复位，再开放移动与操作。
+2. 在 `robot_agents/<controller>_vlm_agent/plugin.py` 注册插件，提供提示词和仿真适配器。复用[公共机器人 Agent](robot-agent.md)的任务上下文、模型调用和上报流程。先测保持、停止、取消和复位，再开放移动与操作。
 3. 在 `configs/scenes/<scene_id>.yaml` 定义物体、工位、实例和可达台面。为导航工位配置 `approach`。确保物体初始摆位与 `initial_relations` 一致。新增物理状态时同步扩展观测、验收和重置。
 
 ### 验证边界

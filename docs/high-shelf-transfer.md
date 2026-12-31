@@ -69,6 +69,6 @@ curl -fsS "$API/scene" | jq '.objects[] | select(.id=="water_bottle") | {on,held
 ## 修改场景时的边界
 
 - [场景文件](../configs/scenes/high_shelf_transfer.yaml) 给出支架、货架、台面、水瓶、机器人、工位接近偏移和相机。改变实例位置时同步检查 `workspace.reachable_surfaces` 与实际几何。它是可操作台面清单，控制器还会检查运动是否可达。
-- [固定臂控制器](../franka_vlm_agent/robot/adapter.py) 读取仿真物体的包围盒和接触状态。它根据 [Panda URDF](../franka_vlm_agent/robot/motion.py) 求解侧抓位姿，在关节限位内插值后交给 OmniGibson 的位置控制器。夹爪使用 `sticky` 辅助抓取。该方案依赖已标定的侧向通道，移动货架或更换瓶型后需再次检查净空、夹爪宽度和抓取姿态。
-- [型号技能](../configs/robot_types/franka/skills.yaml) 和 [Agent 提示词](../franka_vlm_agent/agent/prompts/assigned.md) 决定工具及调用要求。仿真共享同一物理时钟，所有机器人每个 tick 合并执行一步。
+- [固定臂控制器](../robot_agents/franka_vlm_agent/robot/adapter.py) 读取仿真物体的包围盒和接触状态。它根据 [Panda URDF](../robot_agents/franka_vlm_agent/robot/motion.py) 求解侧抓位姿，在关节限位内插值后交给 OmniGibson 的位置控制器。夹爪使用 `sticky` 辅助抓取。该方案依赖已标定的侧向通道，移动货架或更换瓶型后需再次检查净空、夹爪宽度和抓取姿态。
+- [型号技能](../configs/robot_types/franka/skills.yaml) 和 [Agent 提示词](../robot_agents/franka_vlm_agent/agent/prompts/assigned.md) 决定工具及调用要求。仿真共享同一物理时钟，所有机器人每个 tick 合并执行一步。
 - 交接桌的 `placement_radius_m` 限制落点距离中心不超过 4.5 cm。水瓶的 `max_tilt_deg` 限制倾角不超过 12°。中心在不同仿真时刻连续检查三帧，确认松爪、支撑面、低速、低漂移，以及固定臂已回到待机姿态。失败后停止下发，无自动重规划。

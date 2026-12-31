@@ -2,7 +2,7 @@
 import unittest
 
 from behavior_runtime.config import load_scene
-from stretch_vlm_agent.robot.props import grasp_height, table_drop_point
+from robot_agents.stretch_vlm_agent.robot.props import grasp_height, table_drop_point
 
 
 class SceneLayoutTests(unittest.TestCase):

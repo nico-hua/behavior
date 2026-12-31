@@ -95,7 +95,7 @@ class PackingTests(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("scipy"), "Requires the simulation math stack")
     def test_tote_wall_clearance_and_relative_frame(self):
-        from r1_vlm_agent.robot.motion import inside_box
+        from robot_agents.r1_vlm_agent.robot.motion import inside_box
         center = [1., 2., .59]
         half = [.032, .032, .094]
         # Rotated ninety degrees. The long axis now runs along world Y.
@@ -109,7 +109,7 @@ class PackingTests(unittest.TestCase):
     def test_grasp_rotated_cookie_box(self):
         import numpy as np
         from scipy.spatial.transform import Rotation
-        from r1_vlm_agent.robot.motion import R1Arm, carton_grasp_yaw
+        from robot_agents.r1_vlm_agent.robot.motion import R1Arm, carton_grasp_yaw
 
         dims = self.scene.objects["cookie_box"]["simulation"]["bounding_box"]
         joints = self.scene.profiles["r1"]["simulation"]["reset_joint_pos"]
@@ -138,7 +138,7 @@ class PackingTests(unittest.TestCase):
     @unittest.skipUnless(URDF.is_file(), "Requires installed OmniGibson R1 asset")
     def test_downward_grasps_and_bimanual_lift(self):
         import numpy as np
-        from r1_vlm_agent.robot.motion import R1Arm
+        from robot_agents.r1_vlm_agent.robot.motion import R1Arm
 
         joints = self.scene.profiles["r1"]["simulation"]["reset_joint_pos"]
         # The USD lifts the URDF's base 41.65 mm to zero the wheel contact plane.

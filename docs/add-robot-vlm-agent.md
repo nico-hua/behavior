@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | 场景的 `robots[].id` | `arm_check` | 一个机器人实例，DAG、API 和轨迹都用它 |
 | 场景的 `robots[].type` | `panda_check` | 加载 `configs/robot_types/panda_check/` |
-| 型号的 `implementation.controller` | `panda_check` | 导入 `panda_check_vlm_agent.plugin` 中的 `PLUGIN` |
+| 型号的 `implementation.controller` | `panda_check` | 导入 `robot_agents.panda_check_vlm_agent.plugin` 中的 `PLUGIN` |
 | 型号的 `simulation.model` | `franka` | OmniGibson 的实际机器人模型 |
 
 `controller` 使用小写字母开头，只包含小写字母、数字和下划线。`agent: vlm` 可省略。先确认示例目录和场景名未被使用。下面的初始化命令会创建新文件。
@@ -28,8 +28,8 @@
 cd /home/yousatech/behavior
 conda activate behavior
 mkdir -p configs/robot_types/panda_check
-mkdir -p panda_check_vlm_agent/{agent/prompts,robot}
-touch panda_check_vlm_agent/{,agent/,robot/}__init__.py
+mkdir -p robot_agents/panda_check_vlm_agent/{agent/prompts,robot}
+touch robot_agents/panda_check_vlm_agent/{,agent/,robot/}__init__.py
 ```
 
 ## 2. 创建型号配置和测试场景
@@ -84,7 +84,7 @@ skills:
 
 ## 3. 声明插件和提示词
 
-新建 **`panda_check_vlm_agent/plugin.py`**。配置检查和控制进程都会导入该文件。将依赖 OmniGibson 的导入放到工厂函数内，等仿真启动后再加载。
+新建 **`robot_agents/panda_check_vlm_agent/plugin.py`**。配置检查和控制进程都会导入该文件。将依赖 OmniGibson 的导入放到工厂函数内，等仿真启动后再加载。
 
 ```python
 from pathlib import Path
@@ -110,9 +110,9 @@ PLUGIN = RobotPlugin(
 - `observe` 和 `get_robot_pose` 由公共客户端处理，按需加入 YAML。不要在插件内重新定义。
 - `report_task_result` 由 Worker 按当前 `task_id` 注入。禁止在插件或 YAML 中声明。
 - 搬运和导航可直接从 [robot_agent.plugin](../robot_agent/plugin.py) 导入 `PICK`、`PLACE_ON` 和 `NAVIGATE`，分别对应 `pick(target)`、`place_on(object, target)` 和 `navigate(target)`。
-- 数值参数在 `ToolSpec` 中写 `"number"`，在 YAML 中填写 `minimum` 和 `maximum`。部分参数可选时，同时设置 `optional`、`required: false` 和适当的 `min_parameters`。参考 [Stretch 插件](../stretch_vlm_agent/plugin.py) 与 [look 技能配置](../configs/robot_types/stretch/skills.yaml)。
+- 数值参数在 `ToolSpec` 中写 `"number"`，在 YAML 中填写 `minimum` 和 `maximum`。部分参数可选时，同时设置 `optional`、`required: false` 和适当的 `min_parameters`。参考 [Stretch 插件](../robot_agents/stretch_vlm_agent/plugin.py) 与 [look 技能配置](../configs/robot_types/stretch/skills.yaml)。
 
-新建 **`panda_check_vlm_agent/agent/prompts/assigned.md`**。提示词要说明什么时候调用工具，以及怎样判断任务是否完成。
+新建 **`robot_agents/panda_check_vlm_agent/agent/prompts/assigned.md`**。提示词要说明什么时候调用工具，以及怎样判断任务是否完成。
 
 ```markdown
 你控制一台固定式 Panda 检查臂，只负责查询当前夹持状态。
@@ -126,10 +126,10 @@ PLUGIN = RobotPlugin(
 
 ## 4. 实现工具
 
-新建 **`panda_check_vlm_agent/robot/adapter.py`**。示例继承 [FrankaAdapter](../franka_vlm_agent/robot/adapter.py)，复用相机、关节控制、复位和真实夹持检测。
+新建 **`robot_agents/panda_check_vlm_agent/robot/adapter.py`**。示例继承 [FrankaAdapter](../robot_agents/franka_vlm_agent/robot/adapter.py)，复用相机、关节控制、复位和真实夹持检测。
 
 ```python
-from franka_vlm_agent.robot.adapter import FrankaAdapter
+from robot_agents.franka_vlm_agent.robot.adapter import FrankaAdapter
 
 
 class CheckAdapter(FrankaAdapter):

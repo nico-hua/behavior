@@ -24,7 +24,7 @@ objects:
   roles: [obstacle, observable]
   simulation:
     type: USDObject
-    usd_path: fetch_vlm_agent/assets/cabinet.usda
+    usd_path: robot_agents/fetch_vlm_agent/assets/cabinet.usda
     fixed_base: true
     position: [-0.62, -0.80, 0.71]
 - id: cabinet_shelf

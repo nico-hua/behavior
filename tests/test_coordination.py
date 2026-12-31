@@ -8,7 +8,7 @@ from behavior_runtime.config import load_scene
 from behavior_runtime.coordination import ReleaseCheck, validate_checkpoints
 from behavior_runtime.placement import validate_placements
 from central_planner.fleet import Plan
-from turtlebot_vlm_agent.vision import classify
+from robot_agents.turtlebot_vlm_agent.vision import classify
 from tests.verify_cooperation import has_evidence
 
 
